@@ -2,6 +2,7 @@
 ![Built with React](https://img.shields.io/badge/React-19-38BDF8)
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6)
 ![Cloudflare Pages](https://img.shields.io/badge/Cloudflare-Pages-F38020)
+[![Live Preview](https://img.shields.io/badge/Live%20Preview-Try%20Tasker-38BDF8?style=flat&logo=cloudflare&logoColor=white)](https://danielalves.xyz/tasker)
 
 # Tasker
 
@@ -24,6 +25,17 @@ The project is designed as a lightweight alternative to a traditional to-do app:
 
 ## .MD Notes Imports [NEW!]
 <img width="1279" height="783" alt="image" src="https://github.com/user-attachments/assets/2c909a99-656d-4cff-859d-a40262d1ea5f" />
+
+---
+## Live preview
+
+A live preview of Tasker is available at:
+
+**[Explore Tasker](https://danielalves.xyz/tasker)**
+
+Explore the application's interface, productivity dashboard, task management capabilities, and planning workflows directly from your browser without setting up a local deployment.
+
+The live preview provides an overview of the application's functionality and user experience. For private, persistent use, follow the self-hosting and deployment instructions below.
 
 ---
 
