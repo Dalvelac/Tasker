@@ -23,7 +23,7 @@ export function Sidebar({ activeView, onNavigate }: SidebarProps) {
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
-        <div className="sidebar__mark">T</div>
+        <div className="sidebar__mark" aria-hidden="true" />
         <div>
           <h1 className="sidebar__title">Tasker</h1>
           <p className="sidebar__subtitle">private planner</p>
