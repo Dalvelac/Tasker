@@ -4,6 +4,7 @@ import { navigate, viewUrl } from '../app/routes'
 import type { SmartWorkspace, TaskerConfig } from '../features/config/types'
 import type { Section, SectionInput } from '../features/sections/types'
 import { Dialog } from './Dialog'
+import { ChevronIcon, MoreVerticalIcon, NavIcon, PinIcon, PlusIcon, SidebarToggleIcon } from './NavIcon'
 
 type SidebarProps = {
   activeView: ViewId
@@ -126,21 +127,21 @@ export function Sidebar({
           <p className="sidebar__subtitle">private planner</p>
         </div>
         <button
-          className="icon-button sidebar__density-btn"
+          className="icon-button sidebar__collapse-btn"
           type="button"
-          title={`Switch to ${config.sidebar.density === 'compact' ? 'comfortable' : 'compact'} sidebar`}
-          aria-label="Toggle sidebar density"
+          title="Close sidebar"
+          aria-label="Close sidebar"
           onClick={() =>
             onUpdateConfig((prev) => ({
               ...prev,
               sidebar: {
                 ...prev.sidebar,
-                density: prev.sidebar.density === 'compact' ? 'comfortable' : 'compact',
+                collapsed: true,
               },
             }))
           }
         >
-          {config.sidebar.density === 'compact' ? '☰' : '≡'}
+          <SidebarToggleIcon collapsed={false} />
         </button>
       </div>
 
@@ -169,7 +170,9 @@ export function Sidebar({
                 type="button"
               >
                 <span>{group.label}</span>
-                <span className="sidebar__chevron">{isOpen ? 'v' : '>'}</span>
+                <span className="sidebar__chevron" aria-hidden="true">
+                  <ChevronIcon open={isOpen} />
+                </span>
               </button>
 
               {isOpen && (
@@ -188,7 +191,9 @@ export function Sidebar({
                         }
                       }}
                     >
-                      <span className="sidebar__icon">{item.icon}</span>
+                      <span className="sidebar__icon" aria-hidden="true">
+                        <NavIcon view={item.id} />
+                      </span>
                       <span>{item.label}</span>
                     </a>
                   ))}
@@ -208,7 +213,9 @@ export function Sidebar({
                 type="button"
               >
                 <span>Workspaces</span>
-                <span className="sidebar__chevron">{!collapsed['workspaces-sections'] ? 'v' : '>'}</span>
+                <span className="sidebar__chevron" aria-hidden="true">
+                  <ChevronIcon open={!collapsed['workspaces-sections']} />
+                </span>
               </button>
               <button
                 className="sidebar__mini-add"
@@ -217,7 +224,7 @@ export function Sidebar({
                 title="Create section"
                 onClick={() => setCreatingSection(true)}
               >
-                +
+                <PlusIcon />
               </button>
             </div>
 
@@ -258,7 +265,7 @@ export function Sidebar({
                       >
                         <span className="sidebar__section-dot" style={{ background: section.color }} />
                         <span className="sidebar__section-name">
-                          {section.pinned ? '★ ' : ''}
+                          {section.pinned && <PinIcon />}
                           {section.name}
                         </span>
                         {section.pending_count > 0 && <span className="sidebar__count">{section.pending_count}</span>}
@@ -273,7 +280,7 @@ export function Sidebar({
                           openMenuAtElement(section, event.currentTarget)
                         }}
                       >
-                        ⋮
+                        <MoreVerticalIcon />
                       </button>
                     </div>
                   )
@@ -327,7 +334,9 @@ export function Sidebar({
               type="button"
             >
               <span>Smart Views</span>
-              <span className="sidebar__chevron">{!collapsed['smart-workspaces'] ? 'v' : '>'}</span>
+              <span className="sidebar__chevron" aria-hidden="true">
+                <ChevronIcon open={!collapsed['smart-workspaces']} />
+              </span>
             </button>
             {!collapsed['smart-workspaces'] && (
               <div className="sidebar__group-items">

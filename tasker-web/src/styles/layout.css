@@ -81,7 +81,18 @@
 }
 
 .sidebar__chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   color: var(--accent);
+}
+
+.sidebar__chevron-svg {
+  transition: transform 140ms ease;
+}
+
+.sidebar__chevron-svg.is-open {
+  transform: rotate(90deg);
 }
 
 .sidebar__group-items {
@@ -110,10 +121,35 @@
 }
 
 .sidebar__icon {
-  width: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  flex: 0 0 20px;
   color: var(--accent);
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+.nav-icon-md {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.inline-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.inline-icon-label svg,
+.inline-icon-label .nav-icon-md {
+  color: var(--accent);
+  flex: 0 0 auto;
 }
 
 .app-main {
