@@ -1,22 +1,58 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { isActionable } from '../../shared/planner'
 import { AppShell } from '../components/AppShell'
+import { BulkActionBar } from '../components/BulkActionBar'
+import { CommandPalette } from '../components/CommandPalette'
 import { QuickAddModal } from '../components/QuickAddModal'
 import { RecurrenceModal } from '../components/RecurrenceModal'
 import { SearchModal } from '../components/SearchModal'
 import { ShortcutsOverlay } from '../components/ShortcutsOverlay'
+import { SplitWorkspace } from '../components/SplitWorkspace'
+import { StatusBar } from '../components/StatusBar'
 import { TaskDetail } from '../components/TaskDetail'
-import { createSection, deleteSection, listSections } from '../features/sections/api'
+import { WhichKeyPopup } from '../components/WhichKeyPopup'
 import {
-  defaultShortcuts,
-  getShortcutLabel,
-  loadShortcuts,
-  saveShortcuts,
-  type ShortcutAction,
-} from '../features/shortcuts'
-import { getStatsOverview } from '../features/stats/api'
+  matchKeySequence,
+  normalizeChord,
+} from '../features/actions/keyEngine'
+import {
+  resolveEffectiveBindings,
+  type ActionId,
+} from '../features/actions/registry'
+import {
+  applyConfigToDocument,
+  loadConfig,
+  saveConfig,
+} from '../features/config/store'
+import type { KeybindingProfile, SmartWorkspace, TaskerConfig } from '../features/config/types'
+import {
+  getActivePaneRoot,
+  getFocusedTaskId,
+  getVisibleTaskCards,
+  moveTaskFocus,
+} from '../features/navigation/focusManager'
 import { createNotebookActions } from '../features/notebooks/actions'
-import { createTask, deleteTask, listTasks, undoChange, updateTask, type Mutation } from '../features/tasks/api'
-import type { Task, TaskInput } from '../features/tasks/types'
+import {
+  createSection,
+  deleteSection,
+  listSections,
+  updateSection,
+} from '../features/sections/api'
+import type { SectionInput } from '../features/sections/types'
+import { getStatsOverview } from '../features/stats/api'
+import {
+  bulkTasks,
+  createTask,
+  deleteTask,
+  listTasks,
+  undoChange,
+  updateTask,
+  type BulkTaskAction,
+  type Mutation,
+} from '../features/tasks/api'
+import type { Task, TaskInput, TaskPriority } from '../features/tasks/types'
+import { addDays, monthKey, todayKey } from '../lib/dates'
+import { useResource } from '../lib/useResource'
 import { CalendarView } from '../views/CalendarView'
 import { DashboardView } from '../views/DashboardView'
 import { InboxView } from '../views/InboxView'
@@ -24,53 +60,102 @@ import { ObsidianImportView } from '../views/ObsidianImportView'
 import { OverdueView } from '../views/OverdueView'
 import { PlanMyDayView } from '../views/PlanMyDayView'
 import { PomodoroView } from '../views/PomodoroView'
+import { SectionWorkspaceView } from '../views/SectionWorkspaceView'
 import { SectionsView } from '../views/SectionsView'
+import { SettingsView } from '../views/SettingsView'
 import { ShortcutsView } from '../views/ShortcutsView'
+import { SmartWorkspaceView } from '../views/SmartWorkspaceView'
 import { StackedPlannerView } from '../views/StackedPlannerView'
 import { TodayView } from '../views/TodayView'
 import { UnscheduledView } from '../views/UnscheduledView'
 import { UpcomingView } from '../views/UpcomingView'
-import { navigationShortcuts, type ViewId } from './navigation'
+import { navigationItems, navigationShortcuts, type ViewId } from './navigation'
 import { navigate, useRoute, viewUrl } from './routes'
-import { addDays, monthKey, todayKey } from '../lib/dates'
-import { useResource } from '../lib/useResource'
-import { isActionable } from '../../shared/planner'
 
 const loadTasks = () => listTasks({ includeDone: true, summary: true, kind: 'planner' })
 const loadNotes = () => listTasks({ includeDone: true, summary: true, kind: 'vault' })
 const loadStats = () => getStatsOverview(120)
-type UndoItem = { label: string; token: string }
-type Overlay = 'add' | 'search' | 'shortcuts' | number | null
+
+type UndoItem = { label: string; tokens: string[] }
+type Overlay = 'add' | 'search' | 'palette' | 'shortcuts' | number | null
+
+const priorityCycle: TaskPriority[] = ['low', 'normal', 'high', 'urgent']
+
 function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input,select,textarea'))
 }
+
 function dateParam(value: string | null) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
   const date = new Date(value + 'T00:00:00Z')
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : null
 }
+
 export default function App() {
   const { view, params } = useRoute()
   const openView = (id: ViewId) => navigate(viewUrl(id))
+
+  const [config, setConfig] = useState<TaskerConfig>(loadConfig)
+  const updateConfig = (updater: (prev: TaskerConfig) => TaskerConfig) => {
+    setConfig((prev) => {
+      const next = updater(prev)
+      saveConfig(next)
+      return next
+    })
+  }
+  const replaceConfig = (next: TaskerConfig) => {
+    setConfig(next)
+    saveConfig(next)
+  }
+
+  useEffect(() => {
+    applyConfigToDocument(config)
+  }, [config])
+
+  const needVault = view === 'obsidian' || (config.workspace.splitEnabled && config.workspace.secondaryView === 'obsidian')
+  const needStats = view === 'dashboard' || (config.workspace.splitEnabled && config.workspace.secondaryView === 'dashboard')
+
   const taskData = useResource(loadTasks)
   const sectionData = useResource(listSections)
-  const noteData = useResource(loadNotes, view === 'obsidian')
-  const statsData = useResource(loadStats, view === 'dashboard')
-  const tasks = taskData.value ?? [],
-    notes = noteData.value ?? [],
-    sections = sectionData.value ?? []
+  const noteData = useResource(loadNotes, needVault)
+  const statsData = useResource(loadStats, needStats)
+
+  const tasks = taskData.value ?? []
+  const notes = noteData.value ?? []
+  const sections = sectionData.value ?? []
+
   const [error, setError] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
+  const [paletteTargetId, setPaletteTargetId] = useState<number | null>(null)
   const [showCompleted, setShowCompleted] = useState(true)
-  const [shortcuts, setShortcuts] = useState(loadShortcuts)
-  const [listening, setListening] = useState<ShortcutAction | null>(null)
+  const [listening, setListening] = useState<ActionId | null>(null)
   const [undo, setUndo] = useState<UndoItem[]>([])
   const undoBusy = useRef(false)
   const [undoing, setUndoing] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [activePane, setActivePane] = useState<'primary' | 'secondary'>('primary')
+  const [pendingSeq, setPendingSeq] = useState<string[]>([])
+  const [whichKeyCandidates, setWhichKeyCandidates] = useState<
+    Array<{ nextKey: string; actionId: ActionId; title: string }>
+  >([])
+  const [isInsertFocus, setIsInsertFocus] = useState(false)
+  const seqTimerRef = useRef<number | null>(null)
   const [, tick] = useState(0)
+
   const today = todayKey()
   const lastDay = useRef(today)
   const closed = () => setOverlay(null)
+  const openPalette = () => {
+    setPaletteTargetId(getFocusedTaskId(hovered.current))
+    setOverlay('palette')
+  }
+
+  const bindings = useMemo(
+    () => resolveEffectiveBindings(config.keybindingProfile, config.keybindings),
+    [config.keybindingProfile, config.keybindings],
+  )
+
   useEffect(() => {
     const update = () => tick((value) => value + 1)
     const timer = setInterval(update, 30000)
@@ -82,19 +167,27 @@ export default function App() {
       document.removeEventListener('visibilitychange', update)
     }
   }, [])
+
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => setIsInsertFocus(isTyping(e.target))
+    window.addEventListener('focusin', onFocusIn)
+    return () => window.removeEventListener('focusin', onFocusIn)
+  }, [])
+
   const refreshSections = sectionData.refresh
   const refreshStats = statsData.refresh
   useEffect(() => {
     if (lastDay.current === today) return
     lastDay.current = today
     void refreshSections()
-    if (view === 'dashboard') void refreshStats()
-  }, [today, view, refreshSections, refreshStats])
+    if (needStats) void refreshStats()
+  }, [today, needStats, refreshSections, refreshStats])
 
   async function refreshVault() {
     await Promise.all([sectionData.refresh(), noteData.refresh()])
   }
   const notebook = createNotebookActions({ refresh: refreshVault, sections, tasks: notes, setError })
+
   async function run<T>(action: () => Promise<T>, refresh: () => Promise<unknown>) {
     let result: T
     setError(null)
@@ -107,19 +200,38 @@ export default function App() {
     await refresh()
     return result
   }
+
   function remember(result: Mutation, label: string) {
     const token = result.undoToken
     if (token)
-      setUndo((current) => [...current.filter((item) => item.token !== token).slice(-9), { token, label }])
+      setUndo((current) => [
+        ...current.filter((item) => item.tokens.join(',') !== token).slice(-9),
+        { tokens: [token], label },
+      ])
   }
+
+  function rememberTokens(tokens: string[], label: string) {
+    if (!tokens.length) return
+    setUndo((current) => [...current.slice(-9), { tokens, label }])
+  }
+
   const find = (id: number) => tasks.find((t) => t.id === id) ?? notes.find((t) => t.id === id)
+
   async function refreshPlanner() {
     await Promise.all([
       taskData.refresh(),
       sectionData.refresh(),
-      ...(view === 'dashboard' ? [statsData.refresh()] : []),
+      ...(needStats ? [statsData.refresh()] : []),
     ])
   }
+
+  async function refreshAll() {
+    await Promise.all([
+      refreshPlanner(),
+      ...(needVault ? [noteData.refresh()] : []),
+    ])
+  }
+
   async function refreshMutation(record: Task | undefined, input?: TaskInput) {
     if (input?.kind || record?.kind === 'review') {
       await Promise.all([refreshPlanner(), noteData.refresh()])
@@ -137,6 +249,7 @@ export default function App() {
     }
     await refreshPlanner()
   }
+
   function createPlannerTask(input: TaskInput) {
     return run(async () => {
       const result = await createTask(input)
@@ -144,6 +257,7 @@ export default function App() {
       return result.id
     }, refreshPlanner)
   }
+
   const actions = {
     onCreateTask: async (input: TaskInput) => {
       await createPlannerTask(input)
@@ -151,8 +265,15 @@ export default function App() {
     onDeleteTask: (id: number, revision?: number) => {
       const record = find(id)
       return run(
-        async () =>
-          remember(await deleteTask(id, revision ?? record?.revision), 'delete ' + (record?.title ?? 'task')),
+        async () => {
+          remember(await deleteTask(id, revision ?? record?.revision), 'delete ' + (record?.title ?? 'task'))
+          setSelectedIds((prev) => {
+            if (!prev.has(id)) return prev
+            const next = new Set(prev)
+            next.delete(id)
+            return next
+          })
+        },
         () => refreshMutation(record),
       )
     },
@@ -183,6 +304,47 @@ export default function App() {
       )
     },
   }
+
+  const sectionActions = {
+    onCreateSection: (input: SectionInput) =>
+      run(async () => {
+        await createSection(input)
+      }, sectionData.refresh),
+    onUpdateSection: (id: number, input: Partial<SectionInput>) =>
+      run(async () => {
+        await updateSection(id, input)
+      }, refreshPlanner),
+    onDeleteSection: (id: number) =>
+      run(
+        async () => {
+          await deleteSection(id)
+          if (view === 'section' && Number(params.get('id')) === id) {
+            navigate(viewUrl('sections'), true)
+          }
+        },
+        () => Promise.all([refreshPlanner(), ...(needVault ? [noteData.refresh()] : [])]),
+      ),
+  }
+
+  async function handleBulkAction(
+    action: BulkTaskAction,
+    options: { date?: string; section_id?: number | null; priority?: TaskPriority } = {},
+    explicitIds?: number[],
+  ) {
+    const ids = explicitIds ?? [...selectedIds]
+    if (!ids.length || bulkBusy) return
+    setBulkBusy(true)
+    try {
+      await run(async () => {
+        const res = await bulkTasks(ids, action, options)
+        rememberTokens(res.undoTokens, `${action} ${res.count} task${res.count === 1 ? '' : 's'}`)
+        if (!explicitIds) setSelectedIds(new Set())
+      }, refreshPlanner)
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
   async function undoLast() {
     const item = undo.at(-1)
     if (!item || undoBusy.current) return
@@ -191,18 +353,30 @@ export default function App() {
     try {
       await run(
         async () => {
-          await undoChange(item.token)
-          setUndo((current) => current.filter((entry) => entry.token !== item.token))
+          for (const token of [...item.tokens].reverse()) {
+            await undoChange(token)
+          }
+          setUndo((current) => current.filter((entry) => entry !== item))
         },
-        () => Promise.all([refreshPlanner(), ...(view === 'obsidian' ? [noteData.refresh()] : [])]),
+        refreshAll,
       )
     } catch {
-      /* The error and original undo entry remain visible. */
+      /* Error banner stays visible and undo item remains available. */
     } finally {
       undoBusy.current = false
       setUndoing(false)
     }
   }
+
+  function toggleSelectTask(id: number) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   const hovered = useRef<number | null>(null)
   useEffect(() => {
     const hover = (event: Event) => {
@@ -211,126 +385,420 @@ export default function App() {
     window.addEventListener('tasker:hover-task', hover)
     return () => window.removeEventListener('tasker:hover-task', hover)
   }, [])
+
+  function clearPendingSequence() {
+    if (seqTimerRef.current) {
+      window.clearTimeout(seqTimerRef.current)
+      seqTimerRef.current = null
+    }
+    setPendingSeq([])
+    setWhichKeyCandidates([])
+  }
+
+  function getActiveTargetTask(): Task | null {
+    const id = getFocusedTaskId(hovered.current)
+    return id ? (find(id) ?? null) : null
+  }
+
+  async function reorderFocusedTask(task: Task, delta: -1 | 1) {
+    const cards = getVisibleTaskCards(getActivePaneRoot(activePane))
+    const ids = cards.map((el) => Number(el.dataset.taskId)).filter((n) => Number.isInteger(n) && n > 0)
+    const idx = ids.indexOf(task.id)
+    const targetIdx = idx + delta
+    if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return
+    const nextOrder = [...ids]
+    const [moved] = nextOrder.splice(idx, 1)
+    nextOrder.splice(targetIdx, 0, moved)
+    await run(async () => {
+      await Promise.all(
+        nextOrder.map((id, order) => {
+          const item = find(id)
+          const nextSortOrder = (order + 1) * 10
+          if (!item || (item.sort_order ?? 0) === nextSortOrder) return Promise.resolve()
+          return updateTask(id, { sort_order: nextSortOrder, expectedRevision: item.revision })
+        }),
+      )
+    }, refreshPlanner)
+  }
+
+  async function executeAction(actionId: ActionId) {
+    const actual = getActiveTargetTask()
+    const hasSelection = selectedIds.size > 0
+
+    switch (actionId) {
+      case 'palette.open':
+        openPalette()
+        return
+      case 'search.open':
+        setOverlay('search')
+        return
+      case 'shortcuts.help':
+        setOverlay('shortcuts')
+        return
+      case 'task.quickAdd':
+        setOverlay('add')
+        return
+      case 'task.undo':
+        await undoLast()
+        return
+      case 'task.toggleCompleted':
+        setShowCompleted((v) => !v)
+        return
+      case 'task.focusNext':
+        moveTaskFocus('next', activePane)
+        return
+      case 'task.focusPrev':
+        moveTaskFocus('prev', activePane)
+        return
+      case 'task.focusFirst':
+        moveTaskFocus('first', activePane)
+        return
+      case 'task.focusLast':
+        moveTaskFocus('last', activePane)
+        return
+      case 'task.complete':
+        if (hasSelection) await handleBulkAction('complete')
+        else if (actual) await actions.onToggleTask(actual.id).catch(() => {})
+        return
+      case 'task.editTitle':
+        if (actual) window.dispatchEvent(new CustomEvent('tasker:inline-edit-title', { detail: actual.id }))
+        return
+      case 'task.openDetail':
+        if (actual) navigate(viewUrl(view, { ...Object.fromEntries(params), task: actual.id }))
+        return
+      case 'task.moveToday':
+        if (hasSelection) await handleBulkAction('reschedule', { date: today })
+        else if (actual) await actions.onUpdateTask(actual.id, { date: today }).catch(() => {})
+        return
+      case 'task.moveTomorrow':
+        if (hasSelection) await handleBulkAction('reschedule', { date: addDays(today, 1) })
+        else if (actual) await actions.onUpdateTask(actual.id, { date: addDays(today, 1) }).catch(() => {})
+        return
+      case 'task.clearDate':
+        if (hasSelection) await handleBulkAction('clear_date')
+        else if (actual)
+          await actions
+            .onUpdateTask(actual.id, {
+              date: null,
+              start_time: null,
+              end_time: null,
+              day_period: null,
+              type: actual.type === 'time_block' ? 'task' : actual.type,
+            })
+            .catch(() => {})
+        return
+      case 'task.priorityCycle':
+        if (actual) {
+          const next = priorityCycle[(priorityCycle.indexOf(actual.priority) + 1) % priorityCycle.length]
+          await actions.onUpdateTask(actual.id, { priority: next }).catch(() => {})
+        }
+        return
+      case 'task.recurrence':
+        if (actual) setOverlay(actual.id)
+        return
+      case 'task.duplicate':
+        if (hasSelection) await handleBulkAction('duplicate')
+        else if (actual) await handleBulkAction('duplicate', {}, [actual.id])
+        return
+      case 'task.delete':
+        if (hasSelection) await handleBulkAction('delete')
+        else if (actual) await actions.onDeleteTask(actual.id).catch(() => {})
+        return
+      case 'task.moveUp':
+        if (actual) await reorderFocusedTask(actual, -1).catch(() => {})
+        return
+      case 'task.moveDown':
+        if (actual) await reorderFocusedTask(actual, 1).catch(() => {})
+        return
+      case 'selection.toggle':
+        if (actual) toggleSelectTask(actual.id)
+        return
+      case 'selection.all': {
+        const cards = getVisibleTaskCards(getActivePaneRoot(activePane))
+        const visibleIds = cards.map((c) => Number(c.dataset.taskId)).filter((n) => Number.isInteger(n) && n > 0)
+        setSelectedIds(new Set(visibleIds))
+        return
+      }
+      case 'selection.clear':
+        setSelectedIds(new Set())
+        return
+      case 'nav.dashboard':
+        openView('dashboard')
+        return
+      case 'nav.today':
+        openView('today')
+        return
+      case 'nav.plan':
+        openView('plan')
+        return
+      case 'nav.focus':
+        openView('focus')
+        return
+      case 'nav.planner':
+        openView('planner')
+        return
+      case 'nav.calendar':
+        openView('calendar')
+        return
+      case 'nav.upcoming':
+        openView('upcoming')
+        return
+      case 'nav.overdue':
+        openView('overdue')
+        return
+      case 'nav.inbox':
+        openView('inbox')
+        return
+      case 'nav.unscheduled':
+        openView('unscheduled')
+        return
+      case 'nav.obsidian':
+        openView('obsidian')
+        return
+      case 'nav.sections':
+        openView('sections')
+        return
+      case 'nav.shortcuts':
+        openView('shortcuts')
+        return
+      case 'nav.settings':
+        openView('settings')
+        return
+      case 'pane.toggleSplit':
+        updateConfig((prev) => ({
+          ...prev,
+          workspace: { ...prev.workspace, splitEnabled: !prev.workspace.splitEnabled },
+        }))
+        return
+      case 'pane.toggleOrientation':
+        updateConfig((prev) => ({
+          ...prev,
+          workspace: {
+            ...prev.workspace,
+            splitEnabled: true,
+            splitOrientation: prev.workspace.splitOrientation === 'horizontal' ? 'vertical' : 'horizontal',
+          },
+        }))
+        return
+      case 'pane.focusPrev':
+        setActivePane('primary')
+        return
+      case 'pane.focusNext':
+        if (config.workspace.splitEnabled) setActivePane('secondary')
+        return
+      case 'pane.resizeGrow':
+        updateConfig((prev) => ({
+          ...prev,
+          workspace: {
+            ...prev.workspace,
+            splitRatio: Math.min(0.75, Number((prev.workspace.splitRatio + 0.05).toFixed(2))),
+          },
+        }))
+        return
+      case 'pane.resizeShrink':
+        updateConfig((prev) => ({
+          ...prev,
+          workspace: {
+            ...prev.workspace,
+            splitRatio: Math.max(0.25, Number((prev.workspace.splitRatio - 0.05).toFixed(2))),
+          },
+        }))
+        return
+      case 'sidebar.toggleDensity':
+        updateConfig((prev) => ({
+          ...prev,
+          density: prev.density === 'compact' ? 'comfortable' : 'compact',
+          sidebar: {
+            ...prev.sidebar,
+            density: prev.sidebar.density === 'compact' ? 'comfortable' : 'compact',
+          },
+        }))
+        return
+      case 'theme.toggle':
+        updateConfig((prev) => ({
+          ...prev,
+          theme: prev.theme === 'dark' ? 'light' : 'dark',
+        }))
+        return
+    }
+  }
+
   useEffect(() => {
     function keydown(event: KeyboardEvent) {
-      if (
-        event.defaultPrevented ||
-        event.repeat ||
-        overlay !== null ||
-        document.querySelector('dialog[open]') ||
-        isTyping(event.target)
-      )
-        return
-      const key = getShortcutLabel(event)
+      if (event.defaultPrevented || event.repeat || event.isComposing) return
+      if (overlay !== null || document.querySelector('dialog[open]')) return
       if (listening && view === 'shortcuts') return
-      const target = event.target instanceof HTMLElement ? event.target : null
-      const focused = target?.closest<HTMLElement>('[data-task-id]')
-      const id = focused ? Number(focused.dataset.taskId) : hovered.current
-      const actual =
-        id && (focused || document.querySelector('[data-task-id="' + id + '"]:hover')) ? find(id) : null
-      const item = navigationShortcuts.find((entry) => entry.key === key)
-      const action = (Object.keys(shortcuts) as ShortcutAction[]).find((action) => shortcuts[action] === key)
-      if (item) {
+
+      const chord = normalizeChord(event)
+      if (!chord) return
+
+      // Allow Ctrl+K / Alt+D palette even when focused in an input!
+      if (chord === bindings['palette.open']) {
         event.preventDefault()
-        openView(item.item.id)
+        clearPendingSequence()
+        openPalette()
         return
       }
-      if (!action) return
-      if (
-        [
-          'configureRecurrence',
-          'completeHovered',
-          'moveHoveredToday',
-          'moveHoveredTomorrow',
-          'deleteHovered',
-        ].includes(action) &&
-        !actual
-      )
+
+      if (isTyping(event.target)) return
+
+      if (chord === 'Escape' && pendingSeq.length > 0) {
+        event.preventDefault()
+        clearPendingSequence()
         return
-      if (key === 'Space' && target?.closest('button,a')) return
-      event.preventDefault()
-      switch (action) {
-        case 'quickAdd':
-          setOverlay('add')
-          break
-        case 'search':
-          setOverlay('search')
-          break
-        case 'showShortcuts':
-          setOverlay('shortcuts')
-          break
-        case 'planMyDay':
-          openView('plan')
-          break
-        case 'undo':
-          void undoLast()
-          break
-        case 'toggleCompleted':
-          setShowCompleted((v) => !v)
-          break
-        case 'configureRecurrence':
-          setOverlay(actual!.id)
-          break
-        case 'completeHovered':
-          void actions.onToggleTask(actual!.id).catch(() => {})
-          break
-        case 'moveHoveredToday':
-        case 'moveHoveredTomorrow':
-          void actions
-            .onUpdateTask(actual!.id, { date: action === 'moveHoveredToday' ? today : addDays(today, 1) })
-            .catch(() => {})
-          break
-        case 'deleteHovered':
-          void actions.onDeleteTask(actual!.id).catch(() => {})
-          break
+      }
+
+      const target = event.target instanceof HTMLElement ? event.target : null
+
+      // Quick view digits 1-0 when no multi-key sequence is in progress
+      if (pendingSeq.length === 0) {
+        const navDigit = navigationShortcuts.find((entry) => entry.key === chord)
+        if (navDigit) {
+          event.preventDefault()
+          openView(navDigit.item.id)
+          return
+        }
+      }
+
+      const candidateSeq = [...pendingSeq, chord]
+      let match = matchKeySequence(candidateSeq, bindings)
+      if (match.status === 'none' && pendingSeq.length > 0) {
+        // Fallback: retry as a fresh single-key sequence
+        match = matchKeySequence([chord], bindings)
+        if (match.status === 'none') {
+          clearPendingSequence()
+          return
+        }
+      }
+
+      if (match.status === 'prefix') {
+        event.preventDefault()
+        setPendingSeq(match.pending)
+        setWhichKeyCandidates(match.candidates)
+        if (seqTimerRef.current) window.clearTimeout(seqTimerRef.current)
+        seqTimerRef.current = window.setTimeout(() => {
+          setPendingSeq([])
+          setWhichKeyCandidates([])
+        }, 1400)
+        return
+      }
+
+      if (match.status === 'exact') {
+        clearPendingSequence()
+        const actionId = match.actionId
+
+        // Preserve native button/link Space & Enter activation
+        if ((chord === 'Space' || chord === 'Enter') && target?.closest('button,a')) return
+        if (actionId === 'selection.clear' && selectedIds.size === 0) return
+
+        // Avoid blocking default keys if a task-scoped shortcut has no target
+        const taskScoped: ActionId[] = [
+          'task.complete',
+          'task.editTitle',
+          'task.openDetail',
+          'task.moveToday',
+          'task.moveTomorrow',
+          'task.clearDate',
+          'task.priorityCycle',
+          'task.recurrence',
+          'task.duplicate',
+          'task.delete',
+          'task.moveUp',
+          'task.moveDown',
+          'selection.toggle',
+        ]
+        if (taskScoped.includes(actionId) && !getActiveTargetTask() && selectedIds.size === 0) return
+
+        event.preventDefault()
+        void executeAction(actionId)
       }
     }
+
     window.addEventListener('keydown', keydown)
     return () => window.removeEventListener('keydown', keydown)
   })
-  function configure(action: ShortcutAction, keys: string) {
-    if (
-      navigationShortcuts.some((entry) => entry.key === keys) ||
-      Object.entries(shortcuts).some(([name, key]) => name !== action && key === keys)
-    ) {
-      setError('That shortcut is already assigned. Choose another combination.')
-      return
-    }
-    const next = { ...shortcuts, [action]: keys }
-    setShortcuts(next)
-    saveShortcuts(next)
-    setListening(null)
-    setError(null)
+
+  function updateBinding(actionId: ActionId, binding: string | null) {
+    updateConfig((prev) => ({
+      ...prev,
+      keybindings: {
+        ...prev.keybindings,
+        [actionId]: binding,
+      },
+    }))
   }
+
+  function resetSingleBinding(actionId: ActionId) {
+    updateConfig((prev) => {
+      const next = { ...prev.keybindings }
+      delete next[actionId]
+      return { ...prev, keybindings: next }
+    })
+  }
+
   const eligible = tasks.filter((task) => isActionable(task, today) || task.status === 'done')
   const visible = showCompleted ? eligible : eligible.filter((task) => task.status !== 'done')
-  const common = { ...actions, sections, tasks: visible }
-  const selected = dateParam(params.get('date'))
-  const month = params.get('month')
+  const common = {
+    ...actions,
+    sections,
+    tasks: visible,
+    selectedIds,
+    onToggleSelect: toggleSelectTask,
+  }
+
   const detail = Number(params.get('task'))
-  function render() {
-    if (view === 'focus') return <PomodoroView />
-    if (view === 'shortcuts')
+  const activeSectionId = view === 'section' ? Number(params.get('id')) || null : null
+  const activeSmartId = view === 'smart' ? params.get('id') : null
+
+  function renderView(targetView: ViewId, viewParams: URLSearchParams) {
+    if (targetView === 'focus') return <PomodoroView />
+    if (targetView === 'shortcuts') {
       return (
         <ShortcutsView
-          shortcuts={shortcuts}
+          profile={config.keybindingProfile}
+          interactionMode={config.interactionMode}
+          overrides={config.keybindings}
           listeningAction={listening}
           onListen={setListening}
-          onShortcutChange={configure}
-          onReset={() => {
-            setShortcuts(defaultShortcuts)
-            saveShortcuts(defaultShortcuts)
+          onProfileChange={(profile) => updateConfig((prev) => ({ ...prev, keybindingProfile: profile }))}
+          onInteractionModeChange={(interactionMode) => updateConfig((prev) => ({ ...prev, interactionMode }))}
+          onBindingChange={updateBinding}
+          onResetSingle={resetSingleBinding}
+          onResetAll={() => {
+            updateConfig((prev) => ({
+              ...prev,
+              keybindingProfile: 'default',
+              keybindings: {},
+            }))
             setListening(null)
           }}
+          onImportBindings={(nextBindings) =>
+            updateConfig((prev) => ({
+              ...prev,
+              keybindings: { ...prev.keybindings, ...nextBindings },
+            }))
+          }
         />
       )
-    if (view === 'obsidian')
+    }
+    if (targetView === 'settings') {
+      return (
+        <SettingsView
+          config={config}
+          onUpdateConfig={updateConfig}
+          onReplaceConfig={replaceConfig}
+          onDataChanged={refreshAll}
+        />
+      )
+    }
+    if (targetView === 'obsidian') {
       return noteData.value && sectionData.value ? (
         <ObsidianImportView
           sections={sections}
           tasks={notes}
-          noteId={Number(params.get('note')) || null}
-          vaultId={params.has('vault') ? Number(params.get('vault')) : null}
+          plannerTasks={tasks}
+          noteId={Number(viewParams.get('note')) || null}
+          vaultId={viewParams.has('vault') ? Number(viewParams.get('vault')) : null}
           onCreateObsidianNote={notebook.createNote}
           onCreateObsidianVault={notebook.createVault}
           onDeleteTask={actions.onDeleteTask}
@@ -343,30 +811,64 @@ export default function App() {
       ) : (
         !noteData.error && !sectionData.error && <p role="status">Loading vault…</p>
       )
-    if (view === 'sections')
+    }
+    if (targetView === 'sections') {
       return (
         sectionData.value && (
           <SectionsView
             sections={sections}
-            onCreateSection={(input) =>
-              run(async () => {
-                await createSection(input)
-              }, sectionData.refresh)
-            }
-            onDeleteSection={(id) =>
-              run(
-                async () => {
-                  await deleteSection(id)
-                },
-                () => Promise.all([refreshPlanner(), noteData.refresh()]),
-              )
-            }
+            onCreateSection={sectionActions.onCreateSection}
+            onUpdateSection={sectionActions.onUpdateSection}
+            onDeleteSection={sectionActions.onDeleteSection}
             onImportObsidianNotes={notebook.importNotes}
           />
         )
       )
+    }
     if (!taskData.value) return taskData.error ? null : <p role="status">Loading tasks…</p>
-    switch (view) {
+
+    switch (targetView) {
+      case 'section': {
+        const secId = Number(viewParams.get('id')) || null
+        const section = sections.find((s) => s.id === secId) ?? null
+        return (
+          <SectionWorkspaceView
+            section={section}
+            {...common}
+            onUpdateSection={sectionActions.onUpdateSection}
+          />
+        )
+      }
+      case 'smart': {
+        const smartId = viewParams.get('id')
+        const ws = config.smartWorkspaces.find((w) => w.id === smartId) ?? config.smartWorkspaces[0] ?? null
+        return (
+          <SmartWorkspaceView
+            workspace={ws}
+            allWorkspaces={config.smartWorkspaces}
+            {...common}
+            onSelectWorkspace={(id) => navigate(viewUrl('smart', { id }))}
+            onSaveWorkspace={(nextWs: SmartWorkspace) =>
+              updateConfig((prev) => {
+                const exists = prev.smartWorkspaces.some((w) => w.id === nextWs.id)
+                return {
+                  ...prev,
+                  smartWorkspaces: exists
+                    ? prev.smartWorkspaces.map((w) => (w.id === nextWs.id ? nextWs : w))
+                    : [...prev.smartWorkspaces, nextWs],
+                }
+              })
+            }
+            onDeleteWorkspace={(id) => {
+              updateConfig((prev) => ({
+                ...prev,
+                smartWorkspaces: prev.smartWorkspaces.filter((w) => w.id !== id),
+              }))
+              navigate(viewUrl('dashboard'))
+            }}
+          />
+        )
+      }
       case 'today':
         return (
           <TodayView
@@ -385,9 +887,14 @@ export default function App() {
           <CalendarView
             {...common}
             tasks={tasks}
-            selectedDate={selected}
-            month={selected?.slice(0, 7) ?? (month && /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? month : monthKey())}
-            onSelect={(date, month) => navigate(viewUrl('calendar', { date, month }))}
+            selectedDate={dateParam(viewParams.get('date'))}
+            month={
+              dateParam(viewParams.get('date'))?.slice(0, 7) ??
+              (viewParams.get('month') && /^\d{4}-(0[1-9]|1[0-2])$/.test(viewParams.get('month')!)
+                ? viewParams.get('month')!
+                : monthKey())
+            }
+            onSelect={(date, m) => navigate(viewUrl('calendar', { date, month: m }))}
           />
         )
       case 'upcoming':
@@ -404,29 +911,94 @@ export default function App() {
           />
         )
       default:
-        return <DashboardView {...common} stats={statsData.value} statsError={!!statsData.error} />
+        return (
+          <DashboardView
+            {...common}
+            widgets={config.dashboard.widgets}
+            stats={statsData.value}
+            statsError={!!statsData.error}
+          />
+        )
     }
   }
+
   const recurrence = typeof overlay === 'number' ? find(overlay) : null
   const sources = [
     { name: 'Tasks', ...taskData },
     { name: 'Sections', ...sectionData },
-    ...(view === 'dashboard' ? [{ name: 'Statistics', ...statsData }] : []),
-    ...(view === 'obsidian' ? [{ name: 'Notes', ...noteData }] : []),
+    ...(needStats ? [{ name: 'Statistics', ...statsData }] : []),
+    ...(needVault ? [{ name: 'Notes', ...noteData }] : []),
   ]
+
+  const todayAll = eligible.filter((t) => t.date === today)
+  const todayDone = todayAll.filter((t) => t.status === 'done').length
+  const primaryLabel =
+    view === 'section'
+      ? (sections.find((s) => s.id === activeSectionId)?.name ?? 'Section')
+      : view === 'smart'
+        ? (config.smartWorkspaces.find((w) => w.id === activeSmartId)?.name ?? 'Smart View')
+        : (navigationItems.find((i) => i.id === view)?.label ?? view)
+
+  const secondaryParams = new URLSearchParams(config.workspace.secondaryParams)
+  const vimMode = isInsertFocus ? 'INSERT' : selectedIds.size > 0 ? 'VISUAL' : 'NORMAL'
+  const activeTargetTask = paletteTargetId ? (find(paletteTargetId) ?? null) : null
+
   return (
-    <AppShell activeView={view} onNavigate={openView}>
+    <AppShell
+      activeView={view}
+      activeSectionId={activeSectionId}
+      activeSmartId={activeSmartId}
+      sections={sections}
+      config={config}
+      onNavigate={openView}
+      onUpdateConfig={updateConfig}
+      onCreateSection={sectionActions.onCreateSection}
+      onUpdateSection={sectionActions.onUpdateSection}
+      onDeleteSection={sectionActions.onDeleteSection}
+      statusBar={
+        <StatusBar
+          activeView={view}
+          profile={config.keybindingProfile}
+          interactionMode={config.interactionMode}
+          vimMode={vimMode}
+          pendingSequence={pendingSeq}
+          selectedCount={selectedIds.size}
+          todayDone={todayDone}
+          todayTotal={todayAll.length}
+          splitEnabled={config.workspace.splitEnabled}
+          activePane={activePane}
+          paletteShortcut={bindings['palette.open']}
+          helpShortcut={bindings['shortcuts.help']}
+          onOpenPalette={openPalette}
+          onOpenHelp={() => setOverlay('shortcuts')}
+          onToggleSplit={() => void executeAction('pane.toggleSplit')}
+          onClearSelection={() => setSelectedIds(new Set())}
+        />
+      }
+    >
       <div className="hotkey-status">
-        <button className="button" onClick={() => setOverlay('search')}>
+        <button className="button" type="button" onClick={openPalette}>
+          Command Palette <kbd>{bindings['palette.open'] ?? 'Ctrl+K'}</kbd>
+        </button>
+        <button
+          className={`button ${config.workspace.splitEnabled ? 'button--primary' : ''}`}
+          type="button"
+          onClick={() => void executeAction('pane.toggleSplit')}
+          title="Toggle split-pane tiling workspace (Alt+V)"
+        >
+          {config.workspace.splitEnabled ? 'Single pane' : 'Split pane'}
+        </button>
+        <button className="button" type="button" onClick={() => setOverlay('search')}>
           Search
         </button>
-        <button className="button button--primary" onClick={() => setOverlay('add')}>
+        <button className="button button--primary" type="button" onClick={() => setOverlay('add')}>
           Quick add
         </button>
-        <button className="button button--ghost" onClick={undoLast} disabled={!undo.length || undoing}>
+        <button className="button button--ghost" type="button" onClick={undoLast} disabled={!undo.length || undoing}>
           {undoing ? 'Undoing…' : undo.length ? 'Undo ' + undo.at(-1)!.label : 'Undo'}
         </button>
       </div>
+
       {error && (
         <p role="alert" className="card card--pad form-error">
           {error}
@@ -443,7 +1015,51 @@ export default function App() {
             </p>
           ),
       )}
-      {render()}
+
+      <SplitWorkspace
+        splitEnabled={config.workspace.splitEnabled}
+        orientation={config.workspace.splitOrientation}
+        ratio={config.workspace.splitRatio}
+        activePane={activePane}
+        primaryLabel={primaryLabel}
+        secondaryView={config.workspace.secondaryView}
+        primaryContent={renderView(view, params)}
+        secondaryContent={renderView(config.workspace.secondaryView, secondaryParams)}
+        onActivatePane={setActivePane}
+        onChangeSecondaryView={(secondaryView) =>
+          updateConfig((prev) => ({
+            ...prev,
+            workspace: { ...prev.workspace, secondaryView },
+          }))
+        }
+        onFlipOrientation={() => void executeAction('pane.toggleOrientation')}
+        onResize={(delta) =>
+          updateConfig((prev) => ({
+            ...prev,
+            workspace: {
+              ...prev.workspace,
+              splitRatio: Math.min(0.75, Math.max(0.25, Number((prev.workspace.splitRatio + delta).toFixed(2)))),
+            },
+          }))
+        }
+        onCloseSplit={() =>
+          updateConfig((prev) => ({
+            ...prev,
+            workspace: { ...prev.workspace, splitEnabled: false },
+          }))
+        }
+      />
+
+      <BulkActionBar
+        count={selectedIds.size}
+        sections={sections}
+        busy={bulkBusy}
+        onAction={(action, options) => handleBulkAction(action, options)}
+        onClear={() => setSelectedIds(new Set())}
+      />
+
+      <WhichKeyPopup pending={pendingSeq} candidates={whichKeyCandidates} />
+
       {detail > 0 && (
         <TaskDetail
           key={detail}
@@ -466,7 +1082,46 @@ export default function App() {
       {overlay === 'search' && (
         <SearchModal tasks={[...tasks, ...notes.filter((n) => n.kind === 'note')]} onClose={closed} />
       )}
-      {overlay === 'shortcuts' && <ShortcutsOverlay shortcuts={shortcuts} onClose={closed} />}
+      {overlay === 'palette' && (
+        <CommandPalette
+          bindings={bindings}
+          sections={sections}
+          smartWorkspaces={config.smartWorkspaces}
+          tasks={tasks}
+          focusedTask={activeTargetTask}
+          selectedCount={selectedIds.size}
+          currentProfile={config.keybindingProfile}
+          onClose={closed}
+          onExecuteAction={executeAction}
+          onQuickCreate={actions.onCreateTask}
+          onMoveTargetToSection={async (sectionId) => {
+            if (selectedIds.size > 0) await handleBulkAction('move_section', { section_id: sectionId })
+            else if (activeTargetTask) await actions.onUpdateTask(activeTargetTask.id, { section_id: sectionId })
+          }}
+          onSetTargetPriority={async (priority) => {
+            if (selectedIds.size > 0) await handleBulkAction('set_priority', { priority })
+            else if (activeTargetTask) await actions.onUpdateTask(activeTargetTask.id, { priority })
+          }}
+          onRescheduleTarget={async (date) => {
+            if (selectedIds.size > 0) {
+              if (date) await handleBulkAction('reschedule', { date })
+              else await handleBulkAction('clear_date')
+            } else if (activeTargetTask) {
+              await actions.onUpdateTask(activeTargetTask.id, { date })
+            }
+          }}
+          onSetSecondaryView={(secondaryView) =>
+            updateConfig((prev) => ({
+              ...prev,
+              workspace: { ...prev.workspace, splitEnabled: true, secondaryView },
+            }))
+          }
+          onSwitchProfile={(profile: KeybindingProfile) =>
+            updateConfig((prev) => ({ ...prev, keybindingProfile: profile }))
+          }
+        />
+      )}
+      {overlay === 'shortcuts' && <ShortcutsOverlay bindings={bindings} onClose={closed} />}
       {recurrence && <RecurrenceModal task={recurrence} onClose={closed} onUpdateTask={actions.onUpdateTask} />}
     </AppShell>
   )
