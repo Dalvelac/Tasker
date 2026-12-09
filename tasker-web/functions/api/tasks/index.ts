@@ -69,7 +69,7 @@ export async function onRequestGet(context: AppContext) {
     filters.join(' AND ') +
     `
     ORDER BY tasks.date IS NULL,tasks.date,tasks.start_time IS NULL,tasks.start_time,
-    CASE tasks.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,tasks.id DESC`;
+    CASE tasks.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,tasks.sort_order ASC,tasks.id DESC`;
   const { results } = await context.env.DB.prepare(sql + (search && kind !== 'vault' ? ' LIMIT 40' : ''))
     .bind(...values)
     .all();
