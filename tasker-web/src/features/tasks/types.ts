@@ -34,6 +34,7 @@ export type Task = {
   completed_at: string | null
   created_at: string
   updated_at: string
+  sort_order?: number
   section_name: string | null
   section_slug: string | null
   section_color: string | null
@@ -63,6 +64,7 @@ export type TaskInput = {
   recurrence_interval?: number | null
   recurrence_days?: string | null
   recurrence_until?: string | null
+  sort_order?: number
 }
 
 export type TaskFilters = {
