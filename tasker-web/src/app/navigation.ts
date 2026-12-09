@@ -12,6 +12,9 @@ export type ViewId =
   | 'obsidian'
   | 'sections'
   | 'shortcuts'
+  | 'settings'
+  | 'section'
+  | 'smart'
 
 export type NavigationItem = {
   id: ViewId
@@ -59,11 +62,16 @@ export const navigationGroups: NavigationGroup[] = [
   {
     id: 'system',
     label: 'System',
-    items: [{ id: 'shortcuts', label: 'Shortcuts', icon: '⌘' }],
+    items: [
+      { id: 'shortcuts', label: 'Shortcuts', icon: '⌘' },
+      { id: 'settings', label: 'Settings', icon: '⚙' },
+    ],
   },
 ]
 
 export const navigationItems = navigationGroups.flatMap((group) => group.items)
+
+export const routableViews: ViewId[] = [...navigationItems.map((item) => item.id), 'section', 'smart']
 
 export const navigationShortcuts = navigationItems
   .slice(0, 10)
