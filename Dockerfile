@@ -19,4 +19,4 @@ ENV TASKER_PERSIST_DIR=/data/wrangler \
 VOLUME ["/data"]
 EXPOSE 8788
 
-CMD ["sh", "-c", "mkdir -p /data/wrangler /data/xdg && node scripts/db-migrate.mjs --persist-to /data/wrangler && node tasker-web/node_modules/wrangler/bin/wrangler.js pages dev tasker-web/dist --ip 0.0.0.0 --port 8788 --persist-to /data/wrangler"]
+CMD ["sh", "-c", "mkdir -p /data/wrangler /data/xdg && node scripts/db-migrate.mjs --persist-to /data/wrangler && cd tasker-web && node node_modules/wrangler/bin/wrangler.js pages dev dist --ip 0.0.0.0 --port 8788 --persist-to /data/wrangler"]
