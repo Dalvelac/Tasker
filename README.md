@@ -85,6 +85,7 @@ The live preview provides an overview of the application's functionality and use
 - [Deployment](#deployment)
 - [Privacy and security](#privacy-and-security)
 - [Development workflow](#development-workflow)
+- [Design system](#design-system)
 - [Troubleshooting](#troubleshooting)
 - [Roadmap](#roadmap)
 
@@ -92,170 +93,156 @@ The live preview provides an overview of the application's functionality and use
 
 ## Overview
 
-Tasker is built around a simple idea: tasks should be easy to capture quickly, but also easy to organize later by day, section, priority and workflow context.
+Tasker is built around a simple idea: tasks, schedules, and notes should be fast to capture and organize entirely from the keyboard without losing structure or data ownership.
 
 The application currently supports:
 
-- sections for organizing areas of life or projects;
-- tasks with optional dates, times, priorities and statuses;
-- time blocks for scheduled work sessions;
-- an inbox for quick capture;
-- unscheduled tasks for items without a date;
-- daily planning through a Today view and Plan My Day view;
-- upcoming and overdue views;
-- recurring tasks with automatic next-instance generation;
-- productivity statistics and a GitHub-style heatmap;
-- keyboard shortcuts for fast navigation and actions.
+- a **centralized Action Registry & keyboard binding engine** with Default, Vim, and i3 profiles, multi-key sequences, Which-Key hints, and conflict detection;
+- a **Universal Command Palette** (`Ctrl+K` / `Alt+D`) for commands, view/section jumps, full-text search, and inline natural-language capture;
+- **offline natural-language task capture** (dates, times, durations, `#section`, `!priority`, and recurrence);
+- **configurable sections** managed directly from the sidebar workspace bar (pin, hide, archive, reorder, rename, icon/color, safe delete);
+- **tasks, events, and time blocks** with inline title editing, bulk multi-select operations, optimistic concurrency (`If-Match`), soft-delete Trash, and transactional Undo;
+- **daily & multi-day planning** via Dashboard, Today, Plan My Day, Stacked Planner, Calendar, Next 7 Days, Overdue, Inbox, Unscheduled, Section Workspaces, and saved **Smart Workspaces**;
+- **tiling split-pane workspaces** inspired by i3/dwm for viewing any two views side by side or stacked;
+- a **Pomodoro Focus Timer**, productivity statistics, and a GitHub-style completion heatmap;
+- a **Markdown vault & Obsidian importer** with resumable ZIP/folder imports, clickable `[[wikilinks]]`, Backlinks, and note-to-task linking;
+- **Dark & Light themes**, custom accent colors, density/font scaling, versioned **config-as-code** (`tasker.config.v1`), and full JSON data backup/restore.
 
-Tasker is intended to be deployed privately. The source code can remain public, while the deployed app can be protected behind Cloudflare Access or another authentication layer.
+Tasker is intended to be deployed privately. The source code can remain public, while the deployed app can be protected behind Cloudflare Access or another authentication layer. Zero telemetry and zero mandatory external AI services are used.
 
 ---
 
 ## Current features
 
-### Task management
+### Task management & fast capture
 
-- Create, update, delete and complete tasks.
-- Reopen completed tasks.
-- Assign tasks to sections.
-- Add notes to tasks.
-- Set optional dates.
-- Set optional start and end times.
-- Use optional duration values.
-- Use all-day tasks.
-- Classify tasks by period of the day: morning, afternoon or night.
-- Use task types: `task`, `event` and `time_block`.
-- Use priorities: `low`, `normal`, `high` and `urgent`.
-- Use statuses: `pending`, `in_progress`, `done`, `cancelled` and `postponed`.
+- Create, update, duplicate, reorder, soft-delete, complete, and reopen tasks.
+- **Offline natural-language Quick Add** (`c`): parse dates (`today`, `tomorrow`, weekdays, `YYYY-MM-DD`), times (`14:00`), durations (`45m`, `1.5h`), sections (`#universidad`), priorities (`!high`, `!urgent`), and recurrence directly in the title.
+- **Inline editing**: rename tasks directly in place (`e`) with Escape-to-cancel, or open full details (`Enter`).
+- **Bulk operations**: select multiple tasks (`x` or `Shift+A`) to complete, reopen, reschedule, change priority, move between sections, duplicate, or soft-delete together with undo support.
+- Set optional dates, start/end times, duration estimates, all-day flags, and day periods (`morning`, `afternoon`, `night`).
+- Classify items by type (`task`, `event`, `time_block`), priority (`low`, `normal`, `high`, `urgent`), and status (`pending`, `in_progress`, `done`, `cancelled`, `postponed`).
+- Transactional **Undo** (`Ctrl+Z`) backed by `task_changes`, plus a recoverable **Trash** in Settings.
 
-### Sections
+### Sidebar workspace bar & sections
 
-- Create sections with name, slug, color, icon and description.
-- Update section metadata.
-- Delete sections safely.
-- When a section is deleted, its tasks are not deleted; they are moved back to an unassigned state.
-- Sections show actionable task counts and a separate vault entry count.
+- Create sections with name, slug, color, icon, and description.
+- Manage sections directly from the sidebar via accessible **context menus** (rename, edit description/icon/color, pin/unpin, reorder, hide from sidebar, archive, or delete).
+- Customize sidebar density, built-in view ordering/visibility, collapsed groups, and Smart Workspaces.
+- Deleting a section safely preserves its tasks (moved to Inbox/unassigned) and vault notes (moved to Unfiled notes).
+- Sections display actionable task counts separately from vault note counts.
 
-### Planning views
+### Planning views & tiling workspaces
 
-- Dashboard.
-- Today Command Center.
-- Plan My Day.
-- Stacked Planner.
-- Calendar.
-- Next 7 Days.
-- Overdue.
-- Inbox.
-- Unscheduled.
-- Sections.
-- Focus Timer.
-- Markdown vault and Obsidian import.
-- Shortcuts.
+- **Customizable Dashboard** with reorderable/toggleable widgets (stats, heatmap, Today queue, quick capture, focus stats, section overview, and "What Next?").
+- **Today Command Center**, **Plan My Day**, **Stacked Planner**, **Calendar**, **Next 7 Days**, **Overdue**, **Inbox**, and **Unscheduled**.
+- **Section Workspaces**: dedicated per-section workspace view combining filtered tasks, quick capture, and section notes.
+- **Smart Workspaces**: user-defined saved filter views (by priority, status, section, date window, duration, sorting, and grouping).
+- **Split-pane workspaces**: tile any two views side by side or stacked (`Alt+V`), flip orientation (`Alt+E`), switch active pane (`[` / `]`), and resize panes (`Alt+Shift+H` / `Alt+Shift+L`).
+- **Focus Timer** (Pomodoro work/break sessions linked to tasks).
 
 ### Statistics
 
-- Productivity heatmap based on completed tasks.
-- Completed tasks today.
-- Completed tasks in the last 7 days.
-- Total pending tasks.
-- Current completion streak.
-- Section-level completed and pending counts.
+- GitHub-style productivity heatmap based on completed tasks.
+- Completed tasks today and in the last 7 local calendar days.
+- Total pending tasks, current completion streak, and section-level completed/pending counts.
 
 ### Recurring tasks
 
-Tasker supports basic recurring tasks:
+Tasker supports recurring tasks with configurable intervals and optional end dates:
 
 - daily;
-- weekly;
+- weekly (including custom weekdays);
 - monthly.
 
-When a recurring task is completed, the backend creates the next pending instance automatically, as long as the recurrence has not reached its optional end date.
+When a recurring task is completed, the backend creates the next pending instance automatically as long as the recurrence has not reached its optional `recurrence_until` date.
+
+### Markdown vault & Obsidian integration
+
+- Import Markdown folders or ZIP archives with resumable checkpoints and Unicode-aware duplicate prevention.
+- Clickable `[[wikilinks]]` inside rendered Markdown previews and full-text **Backlinks** showing referencing notes.
+- **Create task from note** to spawn a planner task linked back to its source note, with **Linked Planner Tasks** displayed on the note.
+- Unsaved draft protection in `sessionStorage` with navigation guards before leaving modified notes.
+
+### Personalization & data ownership
+
+- **Dark and Light themes**, custom accent color, comfortable/compact UI & sidebar density, and small/normal/large font scale.
+- Versioned **config-as-code** (`tasker.config.v1`) editable in the UI or via validated JSON import/export.
+- Full database JSON export/import from **Settings** (`/api/data/export`, `/api/data/import`) plus CLI SQLite/JSON backups (`npm run db:backup` / `npm run db:restore`).
 
 ---
 
 ## Application views
 
-The frontend navigation is grouped into four areas: Daily, Planning, Organize and System.
+The sidebar navigation is grouped into four areas (**Daily**, **Planning**, **Organize**, and **System**), followed by **Smart Workspaces** and pinned/visible **Sections**.
 
 ### Dashboard
 
-The main landing view. It is intended to provide a high-level overview of productivity and task activity.
+The customizable landing overview. Widgets can be enabled, disabled, or reordered from **Settings** or directly in the dashboard configuration, including:
 
-Typical dashboard content includes:
-
-- task summary;
-- productivity heatmap;
-- section activity;
-- pending task overview;
-- quick access to the most important workflows.
+- task summary counters;
+- GitHub-style productivity heatmap;
+- Today task preview;
+- inline Quick Capture;
+- Focus Timer summary;
+- pending counts by section;
+- **"What Next?"** recommendation card.
 
 ### Today
 
-The Today view is focused on the current day.
-
-It is used to see what should be done today, mark tasks as complete, and quickly jump into daily planning.
+The Today Command Center focuses on the current local day: see overdue and today's items, complete or reschedule with single-key shortcuts, or jump into daily planning.
 
 ### Plan My Day
 
-Plan My Day is a dedicated planning workflow for deciding what should be worked on today.
+A dedicated planning workflow for organizing today into **Morning**, **Afternoon**, and **Night** lanes. Assign untimed tasks to a period without setting a clock time, move timed blocks while preserving duration estimates, or postpone tasks to a future local date.
 
-Assign an untimed task to Morning, Afternoon or Night without giving it a clock time. Moving a timed block to another period lets you choose new times or keep its estimated duration as untimed work. Postponed tasks return to the planner on their chosen local date.
+### Focus Timer
+
+A built-in Pomodoro timer with configurable focus/break intervals, session tracking, and active task association—well suited for running in a secondary split pane alongside Today or a note.
 
 ### Stacked Planner
 
-The Stacked Planner groups tasks chronologically by day.
-
-Instead of showing a full calendar grid, it presents the schedule as a readable list, making it easier to see what is coming next.
+Groups scheduled tasks chronologically by day as a scannable vertical list so upcoming workloads stay clear at a glance.
 
 ### Calendar
 
-The Calendar view provides a more visual summary of scheduled tasks and events.
-
-Tasks can be represented by date and section color.
+A monthly visual summary of scheduled tasks, events, and time blocks color-coded by section.
 
 ### Next 7 Days
 
-The upcoming view focuses on near-term planning by showing tasks scheduled for the next week.
+A near-term planning queue showing tasks scheduled over the coming week.
 
 ### Overdue
 
-The overdue view isolates tasks that should already have been completed.
+Isolates past-due actionable tasks so you can quickly complete, reschedule, or bulk-triage them.
 
 ### Inbox
 
-Inbox is for fast capture.
-
-Use it when a task is not organized yet. Inbox tasks usually have no section or final date when they are first created.
+Fast-capture triage area for unassigned tasks created without a section or scheduled date.
 
 ### Unscheduled
 
-Unscheduled contains tasks without a date.
+Backlog for undated and postponed tasks that matter but are not yet committed to a specific day.
 
-This is useful for storing things that matter, but do not belong to a specific day yet.
+### Markdown Vault & Obsidian Import
 
-### Sections
+Browse, edit, search, and organize Markdown notes inside Tasker. Import individual `.md` files, folders, or an Obsidian vault ZIP archive; interrupted imports can resume in the same folder. Supports live Markdown preview with clickable `[[wikilinks]]`, automatic **Backlinks**, **Create task from note**, draft persistence per tab, and safe folder deletion (moving notes to **Unfiled notes**).
 
-The Sections view manages the organizational areas used across the app.
+### Sections & Section Workspaces
 
-Examples of default sections include:
+Manage organizational areas (`Universidad`, `Cybersecurity`, `Gym`, `Personal`, `Trabajo`, `Proyectos`, `Erasmus`, `Salud`, `Finanzas`, or your own custom sections) from either the **Sections** view or the sidebar context menu. Clicking any section in the sidebar opens its dedicated **Section Workspace** with section-scoped tasks and notes.
 
-- Universidad;
-- Cybersecurity;
-- Gym;
-- Personal;
-- Trabajo;
-- Proyectos;
-- Erasmus;
-- Salud;
-- Finanzas.
+### Smart Workspaces
+
+Create and save filtered views (for example, *Urgent & High*, *Quick Wins ≤30m*, or section-specific queues) with custom filters, sorting, and grouping directly from the sidebar.
 
 ### Shortcuts
 
-The Shortcuts view displays and manages keyboard shortcuts. Shortcuts are stored locally in the browser using `localStorage`.
+Interactive keyboard configuration view powered by the centralized Action Registry. Switch between **Default**, **Vim**, and **i3** profiles, record single keys or multi-key sequences, search/filter actions, disable individual bindings, inspect conflict warnings and browser-reserved shortcut alerts, toggle the optional `vim-modal` status indicator, and import/export keymaps.
 
-## .md Notes Importing
+### Settings
 
-Import Markdown files or a ZIP containing a vault. Interrupted imports can resume in the same folder. The editor keeps drafts for the current tab and offers to save before navigating away. **Create task from note** adds a planner item linked to the source file.
+Central configuration view for **Appearance** (Dark/Light theme, accent color, density, font scale), **Sidebar & Dashboard** customization, **Config-as-Code JSON** editor/import/export (`tasker.config.v1`), **Data Backup & Restore** (`/api/data/export` and `/api/data/import`), and **Recoverable Trash** for restoring soft-deleted tasks.
 
 ---
 
@@ -263,13 +250,14 @@ Import Markdown files or a ZIP containing a vault. Interrupted imports can resum
 
 Tasker is built with:
 
-- **React** for the UI;
-- **TypeScript** for type safety;
-- **Vite** for development and builds;
+- **React 19** for the UI;
+- **TypeScript 6** for strict type safety across frontend, shared logic, and API functions;
+- **Vite 8** for development and production builds;
 - **Cloudflare Pages Functions** for backend API routes;
-- **Cloudflare D1** as the database;
-- **Wrangler** for local Cloudflare tooling and deployment;
-- **CSS modules/files** using a custom dark design system.
+- **Cloudflare D1 (SQLite)** as the database;
+- **Wrangler 4** for local Cloudflare tooling and deployment;
+- **CSS design tokens** supporting Dark & Light themes, custom accent colors, density modes, and font scaling;
+- **Node.js `node:test` + `node:sqlite`** and **Playwright** for unit, API, migration, and browser end-to-end testing.
 
 The app is intentionally lightweight and does not require a traditional always-on Node.js server when deployed to Cloudflare Pages.
 
@@ -279,27 +267,56 @@ The app is intentionally lightweight and does not require a traditional always-o
 
 ```txt
 .
+├── AGENTS.md                        # Architecture invariants & contributor guide
+├── Dockerfile                       # Containerized self-hosted deployment
+├── docker-compose.yml               # Local Docker Compose setup with persistent volume
+├── package.json                     # Root DevEx & DB scripts (setup, dev, build, test, db:*)
 ├── README.md
+├── docs/
+│   ├── CONFIGURATION.md             # tasker.config.v1 schema & migration guide
+│   ├── KEYBOARD.md                  # Action Registry, binding engine & profiles spec
+│   └── ROADMAP.md                   # Workstream status tracker & ADRs
+├── scripts/
+│   ├── setup.mjs                    # Single-command env check, install, DB init & migrate
+│   ├── dev.mjs                      # Unified Wrangler Pages API + Vite dev runner
+│   ├── db-migrate.mjs               # Idempotent SQL migration runner (local & --remote)
+│   ├── db-backup.mjs                # Local D1 SQLite copy + portable JSON backup
+│   ├── db-restore.mjs               # Safe local restore with automatic safety backup
+│   ├── db-seed.mjs                  # Optional demonstration data seeder
+│   └── lib.mjs                      # Shared CLI & Wrangler helpers
 └── tasker-web/
+    ├── shared/                      # Pure TS shared by frontend & Cloudflare Functions
+    │   ├── nlParser.ts              # Offline natural-language task parser
+    │   ├── notePathKey.ts           # Unicode-aware vault note path keys
+    │   └── planner.ts               # Actionable / effectiveStatus semantics
     ├── functions/
     │   ├── _shared/
     │   │   ├── db.ts
     │   │   ├── http.ts
+    │   │   ├── notePaths.ts
+    │   │   ├── planner.ts
+    │   │   ├── recurrence.ts
+    │   │   ├── taskModel.ts
+    │   │   ├── taskWrites.ts
     │   │   └── validation.ts
     │   └── api/
-    │       ├── sections/
-    │       ├── stats/
-    │       └── tasks/
-    ├── migrations/
+    │       ├── dashboard/           # GET /api/dashboard/today
+    │       ├── data/                # GET /api/data/export, POST /api/data/import
+    │       ├── sections/            # Section CRUD + workspace metadata
+    │       ├── stats/               # Productivity overview & heatmap
+    │       ├── tasks/               # Task CRUD, toggle, bulk, trash & restore
+    │       └── undo/                # POST /api/undo/:token
+    ├── migrations/                  # Ordered non-destructive SQL migrations (0001..0007)
     ├── public/
     ├── src/
-    │   ├── app/
-    │   ├── components/
-    │   ├── features/
-    │   ├── lib/
-    │   ├── styles/
-    │   └── views/
-    ├── schema.sql
+    │   ├── app/                     # App.tsx, navigation.ts, routes.ts
+    │   ├── components/              # AppShell, Sidebar, CommandPalette, SplitWorkspace, StatusBar, ...
+    │   ├── features/                # actions, config, import, navigation, notebooks, sections, stats, tasks, workspaces
+    │   ├── lib/                     # api.ts, dates.ts, useResource.ts
+    │   ├── styles/                  # tokens.css, layout.css, components.css
+    │   └── views/                   # Dashboard, Today, PlanMyDay, Pomodoro, Calendar, Vault, Settings, ...
+    ├── tests/                       # Unit, API, migration & Playwright browser tests
+    ├── schema.sql                   # Canonical fresh-install D1 SQLite schema
     ├── package.json
     ├── tsconfig.json
     ├── vite.config.ts
@@ -308,143 +325,115 @@ The app is intentionally lightweight and does not require a traditional always-o
 
 ### Important folders
 
+#### `scripts/`
+
+Zero-dependency Node.js DevEx scripts powering the root commands (`npm run setup`, `npm run dev`, `npm run db:migrate`, `npm run db:backup`, `npm run db:restore`, `npm run db:seed`).
+
+#### `tasker-web/shared/`
+
+Pure TypeScript modules shared between the React frontend and Cloudflare Pages Functions: offline natural-language parsing (`nlParser.ts`), Unicode vault path keys (`notePathKey.ts`), and planner semantics (`planner.ts`).
+
 #### `tasker-web/functions/`
 
-Contains Cloudflare Pages Functions.
-
-These files are the backend API layer. They receive HTTP requests from the frontend, validate input, query D1 and return JSON responses.
-
-#### `tasker-web/functions/_shared/`
-
-Shared backend utilities:
-
-- `db.ts`: D1 and request context types.
-- `http.ts`: response helpers and request parsing helpers.
-- `validation.ts`: input validation and normalization helpers.
-
-#### `tasker-web/functions/api/`
-
-API route handlers.
-
-Current API areas include:
-
-- `sections`: section CRUD operations;
-- `tasks`: task listing, creation, update, deletion and toggling;
-- `stats`: productivity statistics and heatmap data.
+Cloudflare Pages Functions forming the backend API layer. `_shared/` contains D1 types (`db.ts`), HTTP helpers (`http.ts`), input validation (`validation.ts`), recurrence expansion (`recurrence.ts`), task serialization (`taskModel.ts`), and transactional writes with optimistic concurrency and undo receipts (`taskWrites.ts`).
 
 #### `tasker-web/src/app/`
 
-Application root and navigation definition.
-
-`App.tsx` handles:
-
-- active view state;
-- loading data from the API;
-- task and section mutations;
-- global keyboard shortcuts;
-- undo stack;
-- quick add modal;
-- recurrence modal;
-- search modal;
-- shortcut overlay.
+Application root, routing, and navigation layout. `App.tsx` coordinates API data loading, task/section/bulk mutations, the keyboard binding engine, Command Palette, Which-Key popup, SplitWorkspace, BulkActionBar, StatusBar, Quick Add, Recurrence, Search, and Shortcut overlays.
 
 #### `tasker-web/src/features/`
 
-Domain-specific frontend logic.
+Domain-specific frontend modules:
 
-Examples:
-
-- `tasks`: task API client and types;
-- `sections`: section API client and types;
-- `stats`: statistics API client and types;
-- `shortcuts.ts`: shortcut definitions, defaults and local storage helpers.
+- `actions/`: centralized Action Registry, multi-key binding engine, conflict detector, and fuzzy matcher;
+- `config/`: versioned `tasker.config.v1` store, validation, and legacy shortcut migration;
+- `navigation/`: keyboard focus manager across task cards and panes;
+- `workspaces/`: Smart Workspace filter, sort, and grouping engine;
+- `tasks/`, `sections/`, `stats/`: typed API clients, search hooks, and domain helpers;
+- `notebooks/` & `import/`: Markdown vault state, backlinks, wikilink resolution, and resumable Obsidian importer.
 
 #### `tasker-web/src/views/`
 
-Top-level views rendered by the app shell.
-
-Examples:
-
-- `DashboardView.tsx`;
-- `TodayView.tsx`;
-- `PlanMyDayView.tsx`;
-- `StackedPlannerView.tsx`;
-- `CalendarView.tsx`;
-- `InboxView.tsx`;
-- `UnscheduledView.tsx`;
-- `SectionsView.tsx`;
-- `ShortcutsView.tsx`.
+Top-level views rendered inside `AppShell` and `SplitWorkspace`: `DashboardView`, `TodayView`, `PlanMyDayView`, `PomodoroView`, `StackedPlannerView`, `CalendarView`, `UpcomingView`, `OverdueView`, `InboxView`, `UnscheduledView`, `ObsidianImportView`, `SectionsView`, `SectionWorkspaceView`, `SmartWorkspaceView`, `ShortcutsView`, and `SettingsView`.
 
 #### `tasker-web/src/styles/`
 
-Global CSS files.
-
-The design system is based on a dark productivity-dashboard style with CSS variables for backgrounds, cards, borders, typography, status colors and heatmap colors.
+Global stylesheets (`tokens.css`, `layout.css`, `components.css`) implementing Dark and Light palettes, custom accent overrides, density modes, focus rings, and tiling split-pane layouts.
 
 ---
 
 ## Data model
 
-The current database schema is defined in [`tasker-web/schema.sql`](./tasker-web/schema.sql).
+The canonical fresh-install database schema is defined in [`tasker-web/schema.sql`](./tasker-web/schema.sql), and incremental upgrades live in [`tasker-web/migrations/`](./tasker-web/migrations) (`0001`–`0007`).
 
 ### `sections`
 
-Stores organizational areas.
+Stores organizational areas and vault folders.
 
 | Column | Description |
 | --- | --- |
 | `id` | Primary key. |
 | `name` | Human-readable section name. |
 | `slug` | Unique URL-safe identifier generated from the name. |
-| `color` | Section color used by the UI. |
+| `is_vault` | `1` if created as an imported Markdown vault folder, otherwise `0`. |
+| `create_key` | Optional idempotency key for safe retries. |
+| `color` | Section accent color used by the UI. |
 | `icon` | Optional icon identifier. |
 | `description` | Optional description. |
+| `sort_order` | Custom display order in the sidebar workspace bar. |
+| `pinned` | `1` if pinned to the top of the sidebar section list. |
+| `hidden` | `1` if hidden from the sidebar workspace bar. |
+| `archived` | `1` if archived (kept intact without cluttering active views). |
 | `created_at` | Creation timestamp. |
 | `updated_at` | Last update timestamp. |
 
 ### `tasks`
 
-Stores planner tasks, events, time blocks and vault entries.
+Stores planner tasks, events, time blocks, and Markdown vault entries.
 
 | Column | Description |
 | --- | --- |
 | `id` | Primary key. |
-| `title` | Required task title. |
+| `title` | Required task or note title. |
 | `notes` | Optional Markdown body. |
-| `kind` | A planner task, a vault note, or a historical entry awaiting review. |
-| `revision` | Version used to detect conflicting updates. |
-| `linked_note_id` | Source note of a task created in the vault. |
-| `section_id` | Optional section reference. |
-| `date` | Optional scheduled date. |
+| `source_path` | Original relative path for imported Markdown notes. |
+| `source_path_key` | Normalized Unicode path key for idempotent vault re-imports. |
+| `kind` | `task` (planner item), `note` (vault entry), or `review` (historical entry awaiting classification). |
+| `revision` | Monotonic version used with `If-Match` to detect conflicting updates. |
+| `change_token` | Token referencing the latest undo receipt in `task_changes`. |
+| `create_key` | Optional unique idempotency key (`Idempotency-Key` header). |
+| `deleted` | Soft-delete flag (`0` active, `1` in Trash). |
+| `sort_order` | Custom manual ordering within task lists. |
+| `linked_note_id` | Source vault note ID when a task was created from a note. |
+| `spawned_by` | Previous recurring task ID that generated this successor. |
+| `anchor_day` | Original day-of-month anchor for monthly recurrence stability. |
+| `section_id` | Optional section reference (`ON DELETE SET NULL`). |
+| `date` | Optional scheduled date (`YYYY-MM-DD`). |
 | `due_date` | Mirrors the scheduled date for compatibility/querying. |
-| `start_time` | Optional start time. |
-| `end_time` | Optional end time. |
-| `duration_minutes` | Optional or calculated duration. |
-| `priority` | `low`, `normal`, `high` or `urgent`. |
-| `status` | `pending`, `in_progress`, `done`, `cancelled` or `postponed`. |
-| `type` | `task`, `event` or `time_block`. |
-| `is_all_day` | Whether the task should be treated as all-day. |
-| `day_period` | `morning`, `afternoon` or `night`. |
+| `start_time` | Optional start time (`HH:MM`). |
+| `end_time` | Optional end time (`HH:MM`). |
+| `duration_minutes` | Optional or calculated duration in minutes. |
+| `priority` | `low`, `normal`, `high`, or `urgent`. |
+| `status` | `pending`, `in_progress`, `done`, `cancelled`, or `postponed`. |
+| `type` | `task`, `event`, or `time_block`. |
+| `is_all_day` | Whether the item is treated as all-day. |
+| `day_period` | `morning`, `afternoon`, or `night`. |
 | `recurrence_rule` | Reserved recurrence rule field. |
-| `recurrence_type` | `daily`, `weekly` or `monthly`. |
-| `recurrence_interval` | Recurrence interval. |
-| `recurrence_days` | Weekly recurrence weekdays, with Sunday represented by 0. |
+| `recurrence_type` | `daily`, `weekly`, or `monthly`. |
+| `recurrence_interval` | Recurrence interval (e.g., every 2 weeks). |
+| `recurrence_days` | Weekly recurrence weekdays (`0` = Sunday .. `6` = Saturday). |
 | `recurrence_until` | Optional recurrence end date. |
-| `parent_task_id` | Parent task for generated recurring instances. |
+| `parent_task_id` | Parent task ID for generated recurring instances. |
 | `created_at` | Creation timestamp. |
 | `updated_at` | Last update timestamp. |
 | `completed_at` | Completion timestamp. |
 
-### `tags` and `task_tags`
+### `task_changes`, `schema_migrations`, `migration_0006_unresolved`, `tags`, and `task_tags`
 
-The schema includes tag tables for future expansion.
-
-Tags are useful for cross-section filtering, for example:
-
-- `study`;
-- `urgent-admin`;
-- `deep-work`;
-- `errand`.
+- **`task_changes`**: stores transactional before-state JSON snapshots and generated successor IDs so `POST /api/undo/:token` can cleanly revert task creations, edits, toggles, bulk changes, and deletions.
+- **`schema_migrations`**: tracks applied SQL migration files (`0001`..`0007`) for idempotent upgrades via `npm run db:migrate`.
+- **`migration_0006_unresolved`**: preserves audit pointers if a pre-0006 database contained references to previously deleted records.
+- **`tags` and `task_tags`**: schema support for cross-section tagging (e.g., `study`, `deep-work`, `urgent-admin`, `errand`).
 
 ---
 
@@ -460,151 +449,153 @@ All successful API responses use a JSON envelope:
 }
 ```
 
-The frontend helper in `src/lib/api.ts` unwraps `data` and throws an error when the response is not successful.
+The frontend helper in `tasker-web/src/lib/api.ts` unwraps `data` and throws an error when the response is not successful.
 
-### Task endpoints
+### Task & undo endpoints
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `GET` | `/api/tasks` | List tasks. Supports filters. |
-| `GET` | `/api/tasks/:id` | Open the full record and its revision. |
-| `POST` | `/api/tasks` | Create a task. Retry a create with the same `Idempotency-Key`. |
-| `PATCH` | `/api/tasks/:id` | Update a task. |
-| `DELETE` | `/api/tasks/:id` | Delete a task. |
-| `PATCH` | `/api/tasks/:id/toggle` | Complete or reopen a task. |
+| `GET` | `/api/tasks` | List tasks or vault notes. Supports filters and `summary=true`. |
+| `GET` | `/api/tasks/:id` | Fetch the full record and its current `revision`. |
+| `POST` | `/api/tasks` | Create a task or note. Retry safely with `Idempotency-Key`. |
+| `PATCH` | `/api/tasks/:id` | Update a task or note (supports `If-Match` revision check). |
+| `DELETE` | `/api/tasks/:id` | Soft-delete a task (`deleted = 1`, recoverable via Undo or Trash). |
+| `PATCH` | `/api/tasks/:id/toggle` | Complete or reopen a task (auto-spawns next recurring instance). |
+| `POST` | `/api/tasks/bulk` | Apply bulk operations (`complete`, `reopen`, `delete`, `reschedule`, `move_section`, `set_priority`, `set_status`, `clear_date`, `duplicate`) with undo tokens. |
+| `GET` | `/api/tasks/trash` | List soft-deleted tasks available for recovery. |
+| `POST` | `/api/tasks/:id/restore` | Restore a soft-deleted task from Trash. |
+| `POST` | `/api/undo/:token` | Revert a previous mutation using its returned `undoToken`. |
 
-Use `If-Match` with the displayed revision for a conditional edit or deletion. A successful mutation can return an `undoToken`. Send it to `POST /api/undo/:token` to restore the previous state. A conflicting revision or a later change to a recurring successor returns HTTP 409.
+Use `If-Match` with the displayed revision for a conditional edit or deletion. A conflicting revision or a later change to a recurring successor returns HTTP `409`.
 
-List requests support `kind=planner` and `kind=vault`, `summary=true` for short excerpts, and `q` for full-text matching. Other filters include
-
-- `sectionId`;
-- `status`;
-- `priority`;
-- `date`;
-- `from`;
-- `to`;
-- `inbox=true`;
-- `unscheduled=true`;
-- `includeDone=true`.
+`GET /api/tasks` supports `kind=planner` and `kind=vault`, `summary=true` for lightweight excerpts, `q` for full-text search, and filters including `sectionId`, `status`, `priority`, `date`, `from`, `to`, `inbox=true`, `unscheduled=true`, and `includeDone=true`.
 
 ### Section endpoints
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `GET` | `/api/sections` | List sections with pending counts. |
-| `POST` | `/api/sections` | Create a section. |
-| `PATCH` | `/api/sections/:id` | Update a section. |
-| `DELETE` | `/api/sections/:id` | Delete a section and unassign its tasks. |
+| `GET` | `/api/sections` | List sections ordered by pin/sort order with actionable task and vault note counts. |
+| `POST` | `/api/sections` | Create a section (supports `Idempotency-Key`). |
+| `PATCH` | `/api/sections/:id` | Update section metadata (`name`, `color`, `icon`, `description`, `sort_order`, `pinned`, `hidden`, `archived`). |
+| `DELETE` | `/api/sections/:id` | Delete a section while preserving its tasks (`section_id = NULL`) and notes (Unfiled notes). |
 
-### Stats endpoints
+### Dashboard, stats & data portability endpoints
 
 | Method | Route | Description |
 | --- | --- | --- |
-| `GET` | `/api/stats/overview?days=180` | Return heatmap data, section stats and totals. |
-
-The `days` parameter is capped to a safe range. The stats endpoint calculates:
-
-- completed tasks per day;
-- completed tasks today;
-- completed tasks in the last seven local calendar days;
-- pending task total;
-- current completion streak;
-- top active section.
+| `GET` | `/api/dashboard/today` | Return today's dashboard snapshot. |
+| `GET` | `/api/stats/overview?days=180` | Return heatmap data, 7-day/today completions, streak, pending totals, and section stats (`days` capped to a safe range). |
+| `GET` | `/api/data/export` | Export a portable JSON snapshot of all sections, tasks, notes, and tags. |
+| `POST` | `/api/data/import` | Validate and restore a JSON export snapshot (`mode: "replace"` or `"merge"`). |
 
 ---
 
 ## Keyboard shortcuts
 
-Tasker includes global keyboard shortcuts and hovered-task shortcuts.
+Tasker uses a centralized **Action Registry** and multi-key **Keyboard Binding Engine** with three built-in profiles (**Default**, **Vim**, and **i3**). See [`docs/KEYBOARD.md`](./docs/KEYBOARD.md) for the full specification and cross-profile comparison.
 
-### Navigation
+Shortcuts never hijack typing inside inputs, textareas, selects, `contentEditable` editors, or IME composition—except the Command Palette trigger (`Ctrl+K` / `Alt+D`).
 
-Number keys move between navigation items:
-
-| Shortcut | Action |
-| --- | --- |
-| `1` | First navigation item. |
-| `2` | Second navigation item. |
-| `3` | Third navigation item. |
-| `...` | Continue through the sidebar items. |
-| `0` | Tenth navigation item. |
-
-### Global shortcuts
+### Global & personalization (Default profile)
 
 | Shortcut | Action |
 | --- | --- |
-| `?` | Show all shortcuts. |
-| `Ctrl + Shift + A` | Quick add new task. |
-| `Ctrl + Shift + P` | Open Plan My Day. |
-| `Ctrl + K` | Open search. |
-| `Ctrl + R` | Configure recurrence for the focused or hovered task. |
-| `Ctrl + Z` | Undo last task action. |
-| `V` | Show/hide completed tasks. |
+| `Ctrl+K` | Open Universal Command Palette (`Alt+D` in i3 profile). |
+| `/` | Full-text search across tasks and Markdown notes. |
+| `C` | Quick add task with natural-language parsing (`O` in Vim, `Alt+Enter` in i3). |
+| `?` | Show keyboard shortcut reference overlay. |
+| `Ctrl+Z` | Undo last task change (`U` in Vim). |
+| `V` | Show/hide completed tasks (`Shift+C` in Vim). |
+| `Alt+B` | Toggle compact UI density. |
+| `Alt+T` | Toggle Dark / Light theme. |
 
-### Hovered task shortcuts
+### Navigation (`1`–`0` & `g` sequences)
 
-These shortcuts apply to the focused task or the task under the pointer. Text inputs and open dialogs keep their own keyboard controls.
+Press digits `1`–`0` to jump to the first ten visible sidebar views, or press `g` to open the live **Which-Key** popup:
+
+| Shortcut | View | Shortcut | View |
+| --- | --- | --- | --- |
+| `G D` | Dashboard | `G O` | Overdue |
+| `G T` | Today | `G I` | Inbox |
+| `G P` | Plan My Day | `G N` | Unscheduled |
+| `G F` | Focus Timer | `G V` | Markdown Vault |
+| `G L` | Stacked Planner | `G S` | Sections |
+| `G C` | Calendar | `G K` | Shortcuts |
+| `G U` | Next 7 Days | `G ,` | Settings & Config |
+
+### Focused task & bulk selection (Default profile)
+
+Task actions operate on the keyboard-focused task, active bulk selection, or hovered task:
 
 | Shortcut | Action |
 | --- | --- |
-| `Space` | Complete or reopen hovered task. |
-| `H` | Move hovered task to today. |
-| `M` | Move hovered task to tomorrow. |
-| `Delete` | Delete hovered task. |
+| `J` / `K` | Focus next / previous visible task. |
+| `G G` / `Shift+G` | Focus first / last visible task. |
+| `Space` | Complete or reopen task. |
+| `E` | Inline edit task title (`I` in Vim). |
+| `Enter` | Open full task details modal. |
+| `T` / `M` / `Shift+U` | Move task to Today / Tomorrow / Unscheduled. |
+| `P` | Cycle priority (`low` → `normal` → `high` → `urgent`). |
+| `R` | Configure recurrence. |
+| `Shift+D` | Duplicate task (`Y Y` in Vim). |
+| `Delete` | Soft-delete task (`D D` in Vim). |
+| `Alt+ArrowUp` / `Alt+ArrowDown` | Reorder task up / down (`Alt+K` / `Alt+J` in Vim). |
+| `X` / `Shift+A` / `Escape` | Toggle select (`Shift+V` in Vim) / Select all visible / Clear selection. |
 
-Shortcuts can be customized in the Shortcuts view and are stored in browser `localStorage`.
+### Split-pane workspaces
+
+| Shortcut | Action |
+| --- | --- |
+| `Alt+V` | Toggle tiling split-pane layout. |
+| `Alt+E` | Flip split orientation (side-by-side / stacked). |
+| `[` / `]` | Focus primary / secondary pane (`Alt+H` / `Alt+L` in Vim & i3). |
+| `Alt+Shift+H` / `Alt+Shift+L` | Shrink / grow primary pane width or height. |
+
+All shortcuts can be customized, disabled, or reset in **Shortcuts** (`#/shortcuts`) and are persisted in `tasker.config.v1` in browser `localStorage` (legacy `tasker.shortcuts.v1` bindings migrate automatically). Optional `vim-modal` mode adds `NORMAL` / `VISUAL` / `INSERT` status indicators to the bottom status bar.
 
 ---
 
 ## Local setup
 
-For schema upgrades and the disposable Chromium test suite, see the [local development guide](./tasker-web/README.md).
+For low-level schema upgrade notes and Playwright test details, also see [`tasker-web/README.md`](./tasker-web/README.md).
 
 ### Requirements
 
-Install:
+- **Node.js 22.13+** (required for built-in `node:sqlite` tests and Vite 8);
+- **npm**;
+- A Cloudflare account is **not** required for local development (Wrangler runs D1 locally in SQLite), only when deploying to Cloudflare Pages/D1.
 
-- Node.js;
-- npm;
-- a Cloudflare account if you want to use D1/Pages locally or deploy;
-- Wrangler, installed through the project dev dependencies.
+### Clone and initialize (recommended)
 
-The repository uses Vite, TypeScript and Wrangler from `tasker-web/package.json`.
-
-### Clone the repository
+From the repository root:
 
 ```bash
 git clone https://github.com/Dalvelac/Tasker.git
-cd Tasker/tasker-web
+cd Tasker
+npm run setup
 ```
 
-### Install dependencies
+`npm run setup` checks your Node/npm versions, installs dependencies in `tasker-web/`, initializes the local D1 database, and applies all pending migrations idempotently.
 
-```bash
-npm install
-```
+Optional flags:
 
-### Check the project builds
+- `npm run setup:demo` (or `node scripts/setup.mjs --demo`) — also seeds demonstration tasks and Markdown notes.
+- `node scripts/setup.mjs --non-interactive` — suitable for CI or scripted installs.
+
+### Verify the build & tests
 
 ```bash
 npm run build
+npm test
 ```
 
-This runs TypeScript build checks and then builds the Vite app into `dist/`.
+`npm run build` runs TypeScript checks (`tsc -b`) across both the React app and Pages Functions, then builds the Vite bundle into `tasker-web/dist/`.
 
 ---
 
 ## Database setup
 
-Tasker uses Cloudflare D1.
-
-The app expects a D1 binding named:
-
-```txt
-DB
-```
-
-The current Wrangler configuration uses:
+Tasker uses Cloudflare D1 with a binding named `DB` configured in `tasker-web/wrangler.toml`:
 
 ```toml
 [[d1_databases]]
@@ -612,86 +603,83 @@ binding = "DB"
 database_name = "tasker-db"
 ```
 
-### Create a D1 database
+### Local database (automatic)
 
-If you are setting up your own copy, create a D1 database:
+`npm run setup` initializes and migrates the local D1 database automatically. After pulling updates that add new SQL migrations, upgrade your local database safely without losing data:
 
 ```bash
+npm run db:migrate
+```
+
+Create or restore local backups at any time:
+
+```bash
+npm run db:backup
+npm run db:restore -- backups/<backup-file>
+```
+
+### Remote Cloudflare D1 (for production deployment)
+
+Create your own remote D1 database once:
+
+```bash
+cd tasker-web
 npx wrangler login
 npx wrangler d1 create tasker-db
 ```
 
-Wrangler will return a `database_id`. Put that value in `tasker-web/wrangler.toml`.
+Put the returned `database_id` into `tasker-web/wrangler.toml`.
 
-### Apply the schema locally
-
-```bash
-npx wrangler d1 execute tasker-db --local --file=./schema.sql
-```
-
-### Apply the schema remotely
+For a brand-new remote database, apply the canonical schema:
 
 ```bash
+cd tasker-web
 npx wrangler d1 execute tasker-db --remote --file=./schema.sql
 ```
 
-Run the remote command before using the production deployment for the first time.
+For an existing remote database, apply pending non-destructive migrations from the repository root:
+
+```bash
+npm run db:migrate:remote
+```
 
 ---
 
 ## Running locally
 
-There are two useful local development modes.
+### 1. Single-command development mode (recommended)
 
-### 1. Vite with the local API
-
-For a new local database, run `npm run db:init` once from `tasker-web/`.
-For an existing database, apply only its missing migrations instead.
-
-Start the API in one terminal:
-
-```bash
-npm run dev:api
-```
-
-Start Vite in another terminal:
+From the repository root:
 
 ```bash
 npm run dev
 ```
 
-Open the Vite URL, normally http://localhost:5173. Vite forwards `/api/...`
-to the Pages Functions server on 127.0.0.1:8788. Keep both terminals running
-to import and save notes, with frontend hot reload.
+This starts both the local Cloudflare Pages Functions API (`http://127.0.0.1:8788`) and Vite with hot module reload (`http://127.0.0.1:5173`) in a single terminal. Open `http://127.0.0.1:5173` in your browser.
 
-### 2. Full Cloudflare Pages local mode
+### 2. Docker Compose
 
-Build the frontend first:
+```bash
+docker compose up --build
+```
+
+Runs a containerized build with a persistent volume for local D1 state.
+
+### 3. Full Cloudflare Pages local preview (production bundle)
+
+From the repository root:
 
 ```bash
 npm run build
+cd tasker-web && npx wrangler pages dev dist
 ```
 
-Then run Pages locally:
-
-Stop `dev:api` first if it is using port 8788.
-
-```bash
-npx wrangler pages dev dist
-```
-
-This is the preferred local mode when testing:
-
-- Pages Functions;
-- D1 access;
-- API routes;
-- frontend/backend integration.
+Stop `npm run dev` first if port `8788` is already in use. This mode serves the built production frontend directly through Wrangler Pages Functions and local D1.
 
 If D1 is not available locally, make sure:
 
-1. `wrangler.toml` exists in `tasker-web/`;
-2. the D1 binding is named `DB`;
-3. the local schema has been applied with `wrangler d1 execute --local`.
+1. `wrangler.toml` exists in `tasker-web/` with binding `DB`;
+2. `npm run setup` (or `npm run db:migrate`) has been executed.
 
 ---
 
@@ -833,6 +821,7 @@ Recommended `.gitignore` entries:
 ```gitignore
 node_modules
 dist
+backups
 .env
 .dev.vars
 .wrangler
@@ -847,58 +836,51 @@ The D1 `database_id` in Wrangler config is not a password by itself, but Cloudfl
 
 ## Development workflow
 
-A simple workflow for local development:
+Run all common tasks from the repository root:
 
 ```bash
-cd tasker-web
-npm install
-npm run build
-npx wrangler pages dev dist
+npm run dev           # local API + Vite frontend with HMR
+npm test              # unit, API, parser, and migration tests
+npm run lint          # ESLint across tasker-web
+npm run build         # TypeScript check + production Vite bundle
+npm run test:browser  # Playwright end-to-end tests against Wrangler Pages Dev
 ```
 
-A simple workflow for deployment:
+For production deployment to Cloudflare Pages:
 
 ```bash
-cd tasker-web
+npm run db:migrate:remote
 npm run build
-npx wrangler pages deploy dist --project-name tasker-web
-```
-
-A simple Git workflow:
-
-```bash
-git add .
-git commit -m "describe your change"
-git push origin main
+cd tasker-web && npx wrangler pages deploy dist --project-name tasker-web
 ```
 
 ---
 
 ## Design system
 
-Tasker uses a dark productivity-dashboard theme.
+Tasker ships with **Dark** (default) and **Light** themes, customizable accent colors (`#RRGGBB`), comfortable/compact UI and sidebar density, and small/normal/large typography scaling—configured in **Settings** (`#/settings`) or via [`tasker.config.v1`](./docs/CONFIGURATION.md).
 
-Main tokens include:
+Core tokens:
 
-| Token | Value |
-| --- | --- |
-| Background | `#0b0f14` |
-| Secondary background | `#111827` |
-| Card | `#161e2e` |
-| Card hover | `#1e293b` |
-| Border | `#2a3441` |
-| Primary text | `#e5e7eb` |
-| Secondary text | `#9ca3af` |
-| Accent | `#38bdf8` |
-| Success | `#22c55e` |
-| Warning | `#f59e0b` |
-| Danger | `#ef4444` |
-| Urgent | `#f43f5e` |
+| Token | Dark (default) | Light |
+| --- | --- | --- |
+| Background | `#0b0f14` | `#f4f6f9` |
+| Secondary background | `#111827` | `#ffffff` |
+| Card | `#161e2e` | `#ffffff` |
+| Card hover | `#1e293b` | `#f1f5f9` |
+| Border | `#2a3441` | `#d5dce6` |
+| Primary text | `#e5e7eb` | `#0f172a` |
+| Secondary text | `#9ca3af` | `#475569` |
+| Accent (customizable) | `#38bdf8` | `#38bdf8` |
+| Success | `#22c55e` | `#22c55e` |
+| Warning | `#f59e0b` | `#f59e0b` |
+| Danger | `#ef4444` | `#ef4444` |
+| Urgent | `#f43f5e` | `#f43f5e` |
 
 Fonts:
 
 - `Inter` for the main interface;
-- `JetBrains Mono` for technical metadata, dates, times and statistics.
+- `JetBrains Mono` for technical metadata, dates, times, keycap hints, and statistics.
 
 The productivity heatmap uses GitHub-style contribution colors.
 
@@ -908,28 +890,27 @@ The productivity heatmap uses GitHub-style contribution colors.
 
 ### `npm run build` fails
 
-Check:
+Check from the repository root:
 
 ```bash
-npm install
+npm run setup
 npm run lint
 npm run build
 ```
 
 Common causes:
 
-- missing dependencies;
-- TypeScript errors;
-- incorrect imports;
-- files renamed without updating imports.
+- Node.js version older than `22.13`;
+- missing dependencies in `tasker-web/`;
+- TypeScript errors or outdated imports.
 
 ### API requests fail locally
 
-If `/api/...` routes fail in Vite mode, use Cloudflare Pages local mode instead:
+Make sure you started Tasker with `npm run dev` from the repository root (which runs both Vite and the local Pages Functions API on `127.0.0.1:8788`), or test the built bundle directly with Wrangler:
 
 ```bash
 npm run build
-npx wrangler pages dev dist
+cd tasker-web && npx wrangler pages dev dist
 ```
 
 ### D1 binding is missing
@@ -938,23 +919,19 @@ Make sure:
 
 - `wrangler.toml` is inside `tasker-web/`;
 - the binding is named `DB`;
-- the database exists in Cloudflare;
-- the schema has been applied;
-- you are running commands from `tasker-web/`.
+- for production, the database exists in Cloudflare and `database_id` matches;
+- Wrangler commands run from `tasker-web/` (or through the root `npm run db:*` scripts).
 
-### Tables do not exist
+### Tables do not exist or schema is behind
 
-Apply the schema:
-
-```bash
-npx wrangler d1 execute tasker-db --local --file=./schema.sql
-```
-
-For production:
+Run the idempotent migration runner from the repository root:
 
 ```bash
-npx wrangler d1 execute tasker-db --remote --file=./schema.sql
+npm run db:migrate          # local D1
+npm run db:migrate:remote   # remote Cloudflare D1
 ```
+
+For a clean local reinstall, re-run `npm run setup`.
 
 ### Custom domain works but is not private
 
@@ -970,7 +947,7 @@ If it loads without authentication, protect that hostname too.
 
 ### Changes are not visible after deployment
 
-Run:
+Run from `tasker-web/`:
 
 ```bash
 npm run build
@@ -983,21 +960,17 @@ Then hard refresh the browser or clear the Cloudflare/browser cache if needed.
 
 ## Roadmap
 
-Possible future improvements:
+See [`docs/ROADMAP.md`](./docs/ROADMAP.md) for the live workstream status table, architectural decision records (ADRs), and verification status.
 
-- drag and drop tasks between days;
-- richer calendar week/day views;
-- better recurrence rules with custom weekdays;
-- tag UI and tag-based filtering;
-- import/export JSON;
-- recurring task series management;
-- reminders and notifications;
-- mobile-first improvements;
-- Cloudflare Access identity display inside the app;
-- GitHub Actions deployment workflow;
-- optional Google Calendar integration;
-- ESP32 desk dashboard integration;
-- AI-assisted planning.
+Possible future improvements (P2):
+
+- standalone `tasker` CLI reusing `shared/nlParser.ts` and `/api/*`;
+- multi-pane (>2) binary split trees and pointer drag-to-resize dividers;
+- Triage Mode for rapid single-item Inbox/Overdue processing;
+- drag-and-drop task scheduling across calendar days and richer week/day calendar views;
+- tag UI and tag-based filtering (building on existing `tags`/`task_tags` tables);
+- reminders, notifications, and optional offline PWA sync;
+- optional external calendar integration and Cloudflare Access identity display.
 
 ---
 
