@@ -3,6 +3,12 @@
   --bg-secondary: #111827;
   --card: #161e2e;
   --card-hover: #1e293b;
+  --surface-sidebar: rgba(17, 24, 39, 0.88);
+  --surface-card: rgba(22, 30, 46, 0.92);
+  --surface-panel: rgba(17, 24, 39, 0.72);
+  --surface-subtle: rgba(17, 24, 39, 0.5);
+  --surface-input: #0f1622;
+  --surface-code: #080d14;
   --border: #2a3441;
   --text-primary: #e5e7eb;
   --text-secondary: #9ca3af;
@@ -23,4 +29,58 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
   --radius: 10px;
   --sidebar-width: 268px;
+  --statusbar-height: 30px;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg-main: #f4f6f9;
+  --bg-secondary: #ffffff;
+  --card: #ffffff;
+  --card-hover: #f1f5f9;
+  --surface-sidebar: rgba(255, 255, 255, 0.96);
+  --surface-card: #ffffff;
+  --surface-panel: #f8fafc;
+  --surface-subtle: #f1f5f9;
+  --surface-input: #ffffff;
+  --surface-code: #f1f5f9;
+  --border: #d5dce6;
+  --text-primary: #0f172a;
+  --text-secondary: #475569;
+  --text-muted: #64748b;
+  --heat-0: #e2e8f0;
+}
+
+:root[data-font-scale='small'] body {
+  font-size: 13.5px;
+}
+
+:root[data-font-scale='large'] body {
+  font-size: 16.5px;
+}
+
+:root[data-density='compact'] .app-main {
+  padding: 16px 20px 54px;
+}
+
+:root[data-density='compact'] .card--pad {
+  padding: 12px 14px;
+}
+
+:root[data-density='compact'] .task-card {
+  padding: 10px 12px;
+}
+
+:root[data-sidebar-density='compact'] {
+  --sidebar-width: 228px;
+}
+
+:root[data-sidebar-density='compact'] .sidebar {
+  padding: 14px 10px 44px;
+}
+
+:root[data-sidebar-density='compact'] .sidebar__button,
+:root[data-sidebar-density='compact'] .sidebar__section-link {
+  padding: 6px 8px;
+  font-size: 13px;
 }
