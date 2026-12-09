@@ -36,3 +36,66 @@ export function deleteTask(id: number, revision?: number) {
 export function undoChange(token: string) {
   return apiRequest<Mutation>('/api/undo/' + encodeURIComponent(token), { method: 'POST' })
 }
+
+export type BulkTaskAction =
+  | 'complete'
+  | 'reopen'
+  | 'delete'
+  | 'reschedule'
+  | 'clear_date'
+  | 'move_section'
+  | 'set_priority'
+  | 'set_status'
+  | 'duplicate'
+
+export type BulkTaskResult = {
+  ok: boolean
+  count: number
+  ids: number[]
+  createdIds: number[]
+  undoTokens: string[]
+  errors: Array<{ id: number; error: string }>
+}
+
+export function bulkTasks(
+  ids: number[],
+  action: BulkTaskAction,
+  options: { date?: string; section_id?: number | null; priority?: string; status?: string } = {},
+) {
+  return apiRequest<BulkTaskResult>('/api/tasks/bulk', {
+    method: 'POST',
+    body: JSON.stringify({ ids, action, ...options }),
+  })
+}
+
+export function listTrashTasks() {
+  return apiRequest<Task[]>('/api/tasks/trash')
+}
+
+export function restoreTask(id: number) {
+  return apiRequest<{ ok: true; id: number }>(`/api/tasks/${id}/restore`, {
+    method: 'POST',
+  })
+}
+
+export type TaskerBackup = {
+  format: 'tasker-backup-v1'
+  exportedAt: string
+  tables: {
+    sections: Record<string, unknown>[]
+    tasks: Record<string, unknown>[]
+    tags: Record<string, unknown>[]
+    task_tags: Record<string, unknown>[]
+  }
+}
+
+export function exportAllData() {
+  return apiRequest<TaskerBackup>('/api/data/export')
+}
+
+export function importAllData(backup: TaskerBackup, mode: 'merge' | 'replace' = 'merge') {
+  return apiRequest<{ ok: true; mode: string; counts: Record<string, number> }>('/api/data/import', {
+    method: 'POST',
+    body: JSON.stringify({ ...backup, mode }),
+  })
+}
