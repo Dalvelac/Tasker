@@ -20,6 +20,13 @@ export function backupLocal({ persistDir = defaultPersistDir, outDir = join(root
   const sqliteOut = join(outDir, `${baseName}.sqlite`)
   const jsonOut = join(outDir, `${baseName}.json`)
 
+  const checkpointDb = new DatabaseSync(sqlitePath)
+  try {
+    checkpointDb.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+  } finally {
+    checkpointDb.close()
+  }
+
   copyFileSync(sqlitePath, sqliteOut)
 
   const db = new DatabaseSync(sqlitePath, { readOnly: true })
