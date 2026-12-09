@@ -8,3 +8,4 @@ dist/
 *.sqlite3
 tasker-web/toimplement.md
 tasker-web/wrangler.toml
+backups/
