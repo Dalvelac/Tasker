@@ -28,6 +28,7 @@ before(async () => {
     ...process.env,
     WRANGLER_SEND_METRICS: 'false',
     WRANGLER_LOG_PATH: join(directory, 'wrangler.log'),
+    XDG_CONFIG_HOME: join(directory, 'xdg-config'),
   }
   const state = ['--persist-to', directory]
   await promisify(execFile)(
