@@ -16,6 +16,8 @@ export function sortTasks(tasks: Task[]) {
 
     if (timeA !== timeB) return timeA.localeCompare(timeB)
     if (a.priority !== b.priority) return priorityWeight[a.priority] - priorityWeight[b.priority]
+    const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0)
+    if (orderDiff !== 0) return orderDiff
     return b.id - a.id
   })
 }
