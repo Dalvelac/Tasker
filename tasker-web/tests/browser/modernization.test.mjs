@@ -67,11 +67,16 @@ test('command palette creates tasks via + syntax and bulk operations update mult
   await palette.waitFor({ state: 'hidden' })
   await page.getByRole('link', { name: 'Palette quick capture' }).waitFor()
 
-  // Select two tasks for bulk operations
-  await card(page, first.id).getByRole('checkbox', { name: /Select Bulk alpha/ }).check()
-  await card(page, second.id).getByRole('checkbox', { name: /Select Bulk beta/ }).check()
+  // Select one task: bulk bar stays hidden so single-task card buttons are not duplicated
   const bulkBar = page.getByRole('region', { name: 'Bulk task actions' })
+  await card(page, first.id).getByRole('checkbox', { name: /Select Bulk alpha/ }).check()
+  assert.equal(await bulkBar.count(), 0)
+
+  // Select a second task: compact bulk bar appears with context-aware controls (Complete, not Reopen)
+  await card(page, second.id).getByRole('checkbox', { name: /Select Bulk beta/ }).check()
   await bulkBar.waitFor()
+  assert.equal(await bulkBar.getByRole('button', { name: 'Complete' }).count(), 1)
+  assert.equal(await bulkBar.getByRole('button', { name: 'Reopen' }).count(), 0)
   await bulkBar.getByLabel('Bulk set priority').selectOption('urgent')
   await bulkBar.waitFor({ state: 'hidden' })
 

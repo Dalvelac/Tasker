@@ -1078,7 +1078,7 @@ export default function App() {
       />
 
       <BulkActionBar
-        count={selectedIds.size}
+        selectedTasks={tasks.filter((t) => selectedIds.has(t.id))}
         sections={sections}
         busy={bulkBusy}
         onAction={(action, options) => handleBulkAction(action, options)}
