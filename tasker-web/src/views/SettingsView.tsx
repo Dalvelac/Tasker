@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { navigationItems, type ViewId } from '../app/navigation'
+import { NavIcon } from '../components/NavIcon'
 import { allDashboardWidgets, createDefaultConfig, validateConfig } from '../features/config/store'
 import type {
   DashboardWidgetId,
@@ -361,7 +362,10 @@ export function SettingsView({
                           checked={visible}
                           onChange={() => toggleHiddenView(item.id)}
                         />
-                        {item.icon} {item.label}
+                        <span className="inline-icon-label">
+                          <NavIcon view={item.id} size={14} />
+                          {item.label}
+                        </span>
                       </label>
                     )
                   })}

@@ -67,6 +67,7 @@ export function createDefaultConfig(): TaskerConfig {
     interactionMode: 'standard',
     keybindings: {},
     sidebar: {
+      collapsed: false,
       density: 'comfortable',
       collapsedGroups: {},
       hiddenViews: [],
@@ -299,6 +300,7 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
     interactionMode: (input.interactionMode as InteractionMode) ?? defaults.interactionMode,
     keybindings,
     sidebar: {
+      collapsed: typeof sidebarIn.collapsed === 'boolean' ? sidebarIn.collapsed : false,
       density: validDensities.has(sidebarIn.density as DensityMode)
         ? (sidebarIn.density as DensityMode)
         : defaults.sidebar.density,

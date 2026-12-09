@@ -19,7 +19,6 @@ export type ViewId =
 export type NavigationItem = {
   id: ViewId
   label: string
-  icon: string
 }
 
 export type NavigationGroup = {
@@ -33,38 +32,38 @@ export const navigationGroups: NavigationGroup[] = [
     id: 'daily',
     label: 'Daily',
     items: [
-      { id: 'dashboard', label: 'Dashboard', icon: '⌂' },
-      { id: 'today', label: 'Today', icon: '◉' },
-      { id: 'plan', label: 'Plan My Day', icon: '✦' },
-      { id: 'focus', label: 'Focus Timer', icon: '◌' },
+      { id: 'dashboard', label: 'Dashboard' },
+      { id: 'today', label: 'Today' },
+      { id: 'plan', label: 'Plan My Day' },
+      { id: 'focus', label: 'Focus Timer' },
     ],
   },
   {
     id: 'planning',
     label: 'Planning',
     items: [
-      { id: 'planner', label: 'Stacked Planner', icon: '▤' },
-      { id: 'calendar', label: 'Calendar', icon: '□' },
-      { id: 'upcoming', label: 'Next 7 Days', icon: '↗' },
-      { id: 'overdue', label: 'Overdue', icon: '!' },
+      { id: 'planner', label: 'Stacked Planner' },
+      { id: 'calendar', label: 'Calendar' },
+      { id: 'upcoming', label: 'Next 7 Days' },
+      { id: 'overdue', label: 'Overdue' },
     ],
   },
   {
     id: 'organize',
     label: 'Organize',
     items: [
-      { id: 'inbox', label: 'Inbox', icon: '↓' },
-      { id: 'unscheduled', label: 'Unscheduled', icon: '◇' },
-      { id: 'obsidian', label: 'Obsidian Import', icon: 'MD' },
-      { id: 'sections', label: 'Sections', icon: '⬡' },
+      { id: 'inbox', label: 'Inbox' },
+      { id: 'unscheduled', label: 'Unscheduled' },
+      { id: 'obsidian', label: 'Obsidian Import' },
+      { id: 'sections', label: 'Sections' },
     ],
   },
   {
     id: 'system',
     label: 'System',
     items: [
-      { id: 'shortcuts', label: 'Shortcuts', icon: '⌘' },
-      { id: 'settings', label: 'Settings', icon: '⚙' },
+      { id: 'shortcuts', label: 'Shortcuts' },
+      { id: 'settings', label: 'Settings' },
     ],
   },
 ]

@@ -1,5 +1,6 @@
 import { useMemo, useState, type KeyboardEvent } from 'react'
 import { navigationShortcuts } from '../app/navigation'
+import { NavIcon } from '../components/NavIcon'
 import {
   detectBindingConflicts,
   lintBrowserBinding,
@@ -365,8 +366,9 @@ export function ShortcutsView({
           {navigationShortcuts.map(({ item, key }) => (
             <div className="shortcut-row" key={item.id}>
               <kbd>{key}</kbd>
-              <span>
-                {item.icon} {item.label}
+              <span className="inline-icon-label">
+                <NavIcon view={item.id} size={14} />
+                {item.label}
               </span>
             </div>
           ))}

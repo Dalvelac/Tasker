@@ -186,7 +186,7 @@ export function CommandPalette({
         list.push({
           id: `pane2:${nav.id}`,
           group: 'Open in secondary split pane',
-          title: `${nav.icon} ${nav.label}`,
+          title: nav.label,
           score,
           run: () => {
             onSetSecondaryView(nav.id)

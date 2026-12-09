@@ -3,6 +3,7 @@ import type { ViewId } from '../app/navigation'
 import type { TaskerConfig } from '../features/config/types'
 import type { Section, SectionInput } from '../features/sections/types'
 import { Sidebar } from './Sidebar'
+import { SidebarToggleIcon } from './NavIcon'
 
 type AppShellProps = {
   activeView: ViewId
@@ -33,8 +34,10 @@ export function AppShell({
   onUpdateSection,
   onDeleteSection,
 }: AppShellProps) {
+  const sidebarCollapsed = Boolean(config.sidebar.collapsed)
+
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${sidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
       <a
         className="skip-link"
         href="#main-content"
@@ -58,6 +61,25 @@ export function AppShell({
         onDeleteSection={onDeleteSection}
       />
       <main className="app-main" id="main-content" tabIndex={-1}>
+        {sidebarCollapsed && (
+          <button
+            className="icon-button sidebar-reopen-btn"
+            type="button"
+            title="Open sidebar"
+            aria-label="Open sidebar"
+            onClick={() =>
+              onUpdateConfig((prev) => ({
+                ...prev,
+                sidebar: {
+                  ...prev.sidebar,
+                  collapsed: false,
+                },
+              }))
+            }
+          >
+            <SidebarToggleIcon collapsed={true} />
+          </button>
+        )}
         {children}
       </main>
       {statusBar}

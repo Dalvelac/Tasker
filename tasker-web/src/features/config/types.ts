@@ -47,6 +47,7 @@ export type TaskerConfig = {
   interactionMode: InteractionMode
   keybindings: Record<string, string | null>
   sidebar: {
+    collapsed: boolean
     density: DensityMode
     collapsedGroups: Record<string, boolean>
     hiddenViews: ViewId[]
