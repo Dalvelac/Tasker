@@ -91,6 +91,17 @@ function dateParam(value: string | null) {
   return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value) ? value : null
 }
 
+function clearTaskSchedulePatch(task: Task): TaskInput {
+  return {
+    date: null,
+    start_time: null,
+    end_time: null,
+    day_period: null,
+    type: task.type === 'time_block' ? 'task' : task.type,
+    ...(task.status === 'postponed' ? { status: 'pending' } : {}),
+  }
+}
+
 export default function App() {
   const { view, params } = useRoute()
   const openView = (id: ViewId) => navigate(viewUrl(id))
@@ -106,6 +117,7 @@ export default function App() {
   const replaceConfig = (next: TaskerConfig) => {
     setConfig(next)
     saveConfig(next)
+    if (!next.workspace.splitEnabled) setActivePane('primary')
   }
 
   useEffect(() => {
@@ -401,8 +413,14 @@ export default function App() {
   }
 
   async function reorderFocusedTask(task: Task, delta: -1 | 1) {
-    const cards = getVisibleTaskCards(getActivePaneRoot(activePane))
-    const ids = cards.map((el) => Number(el.dataset.taskId)).filter((n) => Number.isInteger(n) && n > 0)
+    const focusedCard =
+      document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>('article.task-card[data-task-id]')
+        : null
+    const container = focusedCard?.closest('.planner-subday, .plan-group, .card') ?? getActivePaneRoot(activePane)
+    const cards = getVisibleTaskCards(container)
+    const rawIds = cards.map((el) => Number(el.dataset.taskId)).filter((n) => Number.isInteger(n) && n > 0)
+    const ids = [...new Set(rawIds)]
     const idx = ids.indexOf(task.id)
     const targetIdx = idx + delta
     if (idx < 0 || targetIdx < 0 || targetIdx >= ids.length) return
@@ -421,8 +439,9 @@ export default function App() {
     }, refreshPlanner)
   }
 
-  async function executeAction(actionId: ActionId) {
-    const actual = getActiveTargetTask()
+  async function executeAction(actionId: ActionId, explicitTarget?: Task | null) {
+    const fromPalette = explicitTarget !== undefined
+    const actual = fromPalette ? explicitTarget : getActiveTargetTask()
     const hasSelection = selectedIds.size > 0
 
     switch (actionId) {
@@ -445,47 +464,47 @@ export default function App() {
         setShowCompleted((v) => !v)
         return
       case 'task.focusNext':
-        moveTaskFocus('next', activePane)
+        if (fromPalette) window.setTimeout(() => moveTaskFocus('next', activePane), 0)
+        else moveTaskFocus('next', activePane)
         return
       case 'task.focusPrev':
-        moveTaskFocus('prev', activePane)
+        if (fromPalette) window.setTimeout(() => moveTaskFocus('prev', activePane), 0)
+        else moveTaskFocus('prev', activePane)
         return
       case 'task.focusFirst':
-        moveTaskFocus('first', activePane)
+        if (fromPalette) window.setTimeout(() => moveTaskFocus('first', activePane), 0)
+        else moveTaskFocus('first', activePane)
         return
       case 'task.focusLast':
-        moveTaskFocus('last', activePane)
+        if (fromPalette) window.setTimeout(() => moveTaskFocus('last', activePane), 0)
+        else moveTaskFocus('last', activePane)
         return
       case 'task.complete':
-        if (hasSelection) await handleBulkAction('complete')
+        if (hasSelection) await handleBulkAction('complete').catch(() => {})
         else if (actual) await actions.onToggleTask(actual.id).catch(() => {})
         return
       case 'task.editTitle':
-        if (actual) window.dispatchEvent(new CustomEvent('tasker:inline-edit-title', { detail: actual.id }))
+        if (actual) {
+          const dispatch = () =>
+            window.dispatchEvent(new CustomEvent('tasker:inline-edit-title', { detail: actual.id }))
+          if (fromPalette) window.setTimeout(dispatch, 0)
+          else dispatch()
+        }
         return
       case 'task.openDetail':
         if (actual) navigate(viewUrl(view, { ...Object.fromEntries(params), task: actual.id }))
         return
       case 'task.moveToday':
-        if (hasSelection) await handleBulkAction('reschedule', { date: today })
+        if (hasSelection) await handleBulkAction('reschedule', { date: today }).catch(() => {})
         else if (actual) await actions.onUpdateTask(actual.id, { date: today }).catch(() => {})
         return
       case 'task.moveTomorrow':
-        if (hasSelection) await handleBulkAction('reschedule', { date: addDays(today, 1) })
+        if (hasSelection) await handleBulkAction('reschedule', { date: addDays(today, 1) }).catch(() => {})
         else if (actual) await actions.onUpdateTask(actual.id, { date: addDays(today, 1) }).catch(() => {})
         return
       case 'task.clearDate':
-        if (hasSelection) await handleBulkAction('clear_date')
-        else if (actual)
-          await actions
-            .onUpdateTask(actual.id, {
-              date: null,
-              start_time: null,
-              end_time: null,
-              day_period: null,
-              type: actual.type === 'time_block' ? 'task' : actual.type,
-            })
-            .catch(() => {})
+        if (hasSelection) await handleBulkAction('clear_date').catch(() => {})
+        else if (actual) await actions.onUpdateTask(actual.id, clearTaskSchedulePatch(actual)).catch(() => {})
         return
       case 'task.priorityCycle':
         if (actual) {
@@ -497,11 +516,11 @@ export default function App() {
         if (actual) setOverlay(actual.id)
         return
       case 'task.duplicate':
-        if (hasSelection) await handleBulkAction('duplicate')
-        else if (actual) await handleBulkAction('duplicate', {}, [actual.id])
+        if (hasSelection) await handleBulkAction('duplicate').catch(() => {})
+        else if (actual) await handleBulkAction('duplicate', {}, [actual.id]).catch(() => {})
         return
       case 'task.delete':
-        if (hasSelection) await handleBulkAction('delete')
+        if (hasSelection) await handleBulkAction('delete').catch(() => {})
         else if (actual) await actions.onDeleteTask(actual.id).catch(() => {})
         return
       case 'task.moveUp':
@@ -564,12 +583,15 @@ export default function App() {
       case 'nav.settings':
         openView('settings')
         return
-      case 'pane.toggleSplit':
+      case 'pane.toggleSplit': {
+        const nextSplit = !config.workspace.splitEnabled
         updateConfig((prev) => ({
           ...prev,
-          workspace: { ...prev.workspace, splitEnabled: !prev.workspace.splitEnabled },
+          workspace: { ...prev.workspace, splitEnabled: nextSplit },
         }))
+        if (!nextSplit) setActivePane('primary')
         return
+      }
       case 'pane.toggleOrientation':
         updateConfig((prev) => ({
           ...prev,
@@ -833,6 +855,7 @@ export default function App() {
         const section = sections.find((s) => s.id === secId) ?? null
         return (
           <SectionWorkspaceView
+            key={secId ?? 'none'}
             section={section}
             {...common}
             onUpdateSection={sectionActions.onUpdateSection}
@@ -844,6 +867,7 @@ export default function App() {
         const ws = config.smartWorkspaces.find((w) => w.id === smartId) ?? config.smartWorkspaces[0] ?? null
         return (
           <SmartWorkspaceView
+            key={ws?.id ?? 'none'}
             workspace={ws}
             allWorkspaces={config.smartWorkspaces}
             {...common}
@@ -1024,7 +1048,9 @@ export default function App() {
         primaryLabel={primaryLabel}
         secondaryView={config.workspace.secondaryView}
         primaryContent={renderView(view, params)}
-        secondaryContent={renderView(config.workspace.secondaryView, secondaryParams)}
+        secondaryContent={
+          config.workspace.splitEnabled ? renderView(config.workspace.secondaryView, secondaryParams) : null
+        }
         onActivatePane={setActivePane}
         onChangeSecondaryView={(secondaryView) =>
           updateConfig((prev) => ({
@@ -1042,12 +1068,13 @@ export default function App() {
             },
           }))
         }
-        onCloseSplit={() =>
+        onCloseSplit={() => {
           updateConfig((prev) => ({
             ...prev,
             workspace: { ...prev.workspace, splitEnabled: false },
           }))
-        }
+          setActivePane('primary')
+        }}
       />
 
       <BulkActionBar
@@ -1092,7 +1119,7 @@ export default function App() {
           selectedCount={selectedIds.size}
           currentProfile={config.keybindingProfile}
           onClose={closed}
-          onExecuteAction={executeAction}
+          onExecuteAction={(actionId) => executeAction(actionId, activeTargetTask)}
           onQuickCreate={actions.onCreateTask}
           onMoveTargetToSection={async (sectionId) => {
             if (selectedIds.size > 0) await handleBulkAction('move_section', { section_id: sectionId })
@@ -1107,7 +1134,10 @@ export default function App() {
               if (date) await handleBulkAction('reschedule', { date })
               else await handleBulkAction('clear_date')
             } else if (activeTargetTask) {
-              await actions.onUpdateTask(activeTargetTask.id, { date })
+              await actions.onUpdateTask(
+                activeTargetTask.id,
+                date ? { date } : clearTaskSchedulePatch(activeTargetTask),
+              )
             }
           }}
           onSetSecondaryView={(secondaryView) =>
