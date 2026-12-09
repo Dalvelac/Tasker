@@ -8,12 +8,14 @@ import { addDays, isBeforeToday, todayKey } from '../lib/dates'
 type OverdueViewProps = {
   sections: Section[]
   tasks: Task[]
+  selectedIds?: Set<number>
+  onToggleSelect?: (id: number) => void
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
 }
 
-export function OverdueView({ sections, tasks, onDeleteTask, onToggleTask, onUpdateTask }: OverdueViewProps) {
+export function OverdueView({ sections, tasks, selectedIds, onToggleSelect, onDeleteTask, onToggleTask, onUpdateTask }: OverdueViewProps) {
   const overdue = sortTasks(tasks.filter((task) => isBeforeToday(task.date) && task.status !== 'done'))
 
   return (
@@ -36,6 +38,8 @@ export function OverdueView({ sections, tasks, onDeleteTask, onToggleTask, onUpd
                 <TaskCard
                   sections={sections}
                   task={task}
+                  selected={selectedIds?.has(task.id)}
+                  onToggleSelect={onToggleSelect}
                   onDelete={onDeleteTask}
                   onToggle={onToggleTask}
                   onUpdate={onUpdateTask}
