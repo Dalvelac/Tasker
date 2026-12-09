@@ -9,7 +9,7 @@
   top: 0;
   height: 100vh;
   border-right: 1px solid var(--border);
-  background: rgba(17, 24, 39, 0.88);
+  background: var(--surface-sidebar);
   backdrop-filter: blur(20px);
   padding: 22px 16px;
 }
@@ -76,7 +76,7 @@
 .sidebar__group-toggle:hover,
 .sidebar__group-toggle.has-active {
   border-color: var(--border);
-  background: rgba(22, 30, 46, 0.58);
+  background: var(--surface-subtle);
   color: var(--text-primary);
 }
 
