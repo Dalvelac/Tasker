@@ -83,6 +83,16 @@ export async function onRequestPost(context: AppContext) {
   const affectedIds: number[] = [];
   const errors: Array<{ id: number; error: string }> = [];
 
+  const changeHeaders = new Headers(context.request.headers);
+  changeHeaders.delete('If-Match');
+  const changeContext: AppContext = {
+    ...context,
+    request: new Request(context.request.url, {
+      method: context.request.method,
+      headers: changeHeaders,
+    }),
+  };
+
   for (const id of ids) {
     let response: Response;
     if (action === 'duplicate') {
@@ -119,12 +129,13 @@ export async function onRequestPost(context: AppContext) {
           recurrence_interval: existing.recurrence_interval,
           recurrence_days: existing.recurrence_days,
           recurrence_until: existing.recurrence_until,
-          kind: existing.kind === 'note' ? 'task' : existing.kind,
+          kind: existing.kind === 'note' || existing.kind === 'review' ? 'task' : existing.kind,
           linked_note_id: existing.linked_note_id,
+          sort_order: existing.sort_order,
         },
       );
     } else if (action === 'delete') {
-      response = await changeTask(context, id, {}, 'delete');
+      response = await changeTask(changeContext, id, {}, 'delete');
     } else if (action === 'clear_date') {
       const existing = await readTask(context.env.DB, id);
       if (!existing) {
@@ -134,10 +145,11 @@ export async function onRequestPost(context: AppContext) {
       const nextPatch = {
         ...patch,
         ...(existing.type === 'time_block' ? { type: 'task' } : {}),
+        ...(existing.status === 'postponed' ? { status: 'pending' } : {}),
       };
-      response = await changeTask(context, id, nextPatch, 'patch');
+      response = await changeTask(changeContext, id, nextPatch, 'patch');
     } else {
-      response = await changeTask(context, id, patch, 'patch');
+      response = await changeTask(changeContext, id, patch, 'patch');
     }
 
     const payload = (await response.json()) as { data?: { id?: number; undoToken?: string }; error?: string };
