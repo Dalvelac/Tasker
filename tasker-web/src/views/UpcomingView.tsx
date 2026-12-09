@@ -8,12 +8,14 @@ import { addDays, formatShortDate, todayKey } from '../lib/dates'
 type UpcomingViewProps = {
   sections: Section[]
   tasks: Task[]
+  selectedIds?: Set<number>
+  onToggleSelect?: (id: number) => void
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
 }
 
-export function UpcomingView({ sections, tasks, onDeleteTask, onToggleTask, onUpdateTask }: UpcomingViewProps) {
+export function UpcomingView({ sections, tasks, selectedIds, onToggleSelect, onDeleteTask, onToggleTask, onUpdateTask }: UpcomingViewProps) {
   const today = todayKey()
   const days = Array.from({ length: 7 }, (_, index) => addDays(today, index))
 
@@ -45,6 +47,8 @@ export function UpcomingView({ sections, tasks, onDeleteTask, onToggleTask, onUp
                     key={task.id}
                     sections={sections}
                     task={task}
+                    selected={selectedIds?.has(task.id)}
+                    onToggleSelect={onToggleSelect}
                     onDelete={onDeleteTask}
                     onToggle={onToggleTask}
                     onUpdate={onUpdateTask}
