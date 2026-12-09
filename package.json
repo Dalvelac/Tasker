@@ -1,0 +1,24 @@
+{
+  "name": "tasker",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Open-source, keyboard-first personal productivity command center inspired by i3, dwm and Vim",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "setup": "node scripts/setup.mjs",
+    "setup:demo": "node scripts/setup.mjs --demo",
+    "dev": "node scripts/dev.mjs",
+    "build": "npm --prefix tasker-web run build",
+    "lint": "npm --prefix tasker-web run lint",
+    "test": "npm --prefix tasker-web test",
+    "test:browser": "npm --prefix tasker-web run test:browser",
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "db:migrate:remote": "node scripts/db-migrate.mjs --remote",
+    "db:seed": "node scripts/db-seed.mjs",
+    "db:backup": "node scripts/db-backup.mjs",
+    "db:restore": "node scripts/db-restore.mjs"
+  }
+}
