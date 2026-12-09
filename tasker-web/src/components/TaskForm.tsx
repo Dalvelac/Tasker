@@ -84,7 +84,7 @@ export function TaskForm({
     const resolvedSectionId = sectionId ?? (useNl ? parsed!.section_id : null)
     const resolvedDate = defaults.date ?? (date || (useNl ? parsed!.date : null))
     const resolvedStart = startTime || (useNl ? parsed!.start_time : null)
-    const resolvedEnd = useNl ? parsed!.end_time : null
+    const resolvedEnd = !startTime && useNl ? parsed!.end_time : null
     const resolvedDuration = useNl ? parsed!.duration_minutes : null
     const resolvedPriority =
       priority !== (defaults.priority ?? 'normal') ? priority : ((useNl ? parsed!.priority : null) ?? priority)
