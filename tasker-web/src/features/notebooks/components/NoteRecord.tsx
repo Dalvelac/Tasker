@@ -66,6 +66,15 @@ export function NoteRecord({ summary, ...actions }: Props) {
   )
 }
 
+function matchesWikilink(lowerNotes: string, target: string) {
+  if (!target) return false
+  return (
+    lowerNotes.includes(`[[${target}]]`) ||
+    lowerNotes.includes(`[[${target}|`) ||
+    lowerNotes.includes(`[[${target}#`)
+  )
+}
+
 function Editor({
   note,
   allNotes = [],
@@ -189,10 +198,12 @@ function Editor({
     setPending(null)
   }
   const noteStem = fileName(notePath(note)).replace(/\.md$/i, '').toLowerCase()
+  const noteTitleLower = note.title.toLowerCase()
   const [remoteBacklinks, setRemoteBacklinks] = useState<Task[]>([])
   useEffect(() => {
     let active = true
     const controller = new AbortController()
+    const targetTitleLower = note.title.toLowerCase()
     const queries = [...new Set([`[[${note.title}`, `[[${noteStem}`].filter((q) => q.length > 2))]
     void Promise.all(
       queries.map((q) =>
@@ -203,7 +214,11 @@ function Editor({
       const seen = new Map<number, Task>()
       for (const rows of batches) {
         for (const row of rows) {
-          if (row.id !== note.id) seen.set(row.id, row)
+          if (row.id === note.id) continue
+          const lower = (row.notes ?? '').toLowerCase()
+          if (matchesWikilink(lower, targetTitleLower) || matchesWikilink(lower, noteStem)) {
+            seen.set(row.id, row)
+          }
         }
       }
       setRemoteBacklinks([...seen.values()])
@@ -217,18 +232,15 @@ function Editor({
   const localBacklinks = allNotes.filter((other) => {
     if (other.id === note.id || !other.notes) return false
     const lower = other.notes.toLowerCase()
-    return (
-      lower.includes(`[[${note.title.toLowerCase()}]]`) ||
-      lower.includes(`[[${note.title.toLowerCase()}|`) ||
-      lower.includes(`[[${noteStem}]]`) ||
-      lower.includes(`[[${noteStem}|`)
-    )
+    return matchesWikilink(lower, noteTitleLower) || matchesWikilink(lower, noteStem)
   })
   const backlinks = [...new Map([...localBacklinks, ...remoteBacklinks].map((n) => [n.id, n])).values()]
 
   function handleWikilink(target: string) {
     if (!onSelectNote) return
-    const clean = target.replace(/\.md$/i, '').trim().toLowerCase()
+    const withoutHeading = target.split('#')[0] ?? ''
+    const clean = withoutHeading.replace(/\.md$/i, '').trim().toLowerCase()
+    if (!clean) return
     const match = allNotes.find((candidate) => {
       const stem = fileName(notePath(candidate)).replace(/\.md$/i, '').toLowerCase()
       return candidate.title.toLowerCase() === clean || stem === clean || notePath(candidate).toLowerCase() === `${clean}.md`
