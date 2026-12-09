@@ -46,6 +46,32 @@ function isTableStart(lines: string[], index: number) {
   return lines[index]?.includes('|') && Boolean(lines[index + 1]?.includes('|')) && isTableSeparator(lines[index + 1])
 }
 
+function sanitizeHref(rawUrl: string): string | null {
+  let cleaned = ''
+  for (let i = 0; i < rawUrl.length; i += 1) {
+    const code = rawUrl.charCodeAt(i)
+    if (code > 0x1f && code !== 0x7f) cleaned += rawUrl[i]
+  }
+  cleaned = cleaned.trim()
+  if (!cleaned) return null
+  if (
+    cleaned.startsWith('#') ||
+    cleaned.startsWith('/') ||
+    cleaned.startsWith('./') ||
+    cleaned.startsWith('../')
+  ) {
+    return cleaned
+  }
+  const schemeMatch = cleaned.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/)
+  if (schemeMatch) {
+    const scheme = schemeMatch[1].toLowerCase()
+    return scheme === 'http' || scheme === 'https' || scheme === 'mailto' || scheme === 'tel' ? cleaned : null
+  }
+  const beforeDelim = cleaned.split(/[/?#]/, 1)[0]
+  if (beforeDelim.includes(':')) return null
+  return cleaned
+}
+
 function inlineMarkdown(text: string, onWikilinkClick?: (target: string) => void) {
   const cleanText = text.replace(/%%.*?%%/g, '')
   const nodes: ReactNode[] = []
@@ -91,11 +117,21 @@ function inlineMarkdown(text: string, onWikilinkClick?: (target: string) => void
         )
       }
     } else if (match[4] && match[5]) {
-      nodes.push(
-        <a href={match[5]} key={key} rel="noreferrer" target={match[5].startsWith('http') ? '_blank' : undefined}>
-          {inlineMarkdown(match[4], onWikilinkClick)}
-        </a>,
-      )
+      const safeHref = sanitizeHref(match[5])
+      if (safeHref) {
+        nodes.push(
+          <a
+            href={safeHref}
+            key={key}
+            rel="noreferrer"
+            target={/^https?:/i.test(safeHref) ? '_blank' : undefined}
+          >
+            {inlineMarkdown(match[4], onWikilinkClick)}
+          </a>,
+        )
+      } else {
+        nodes.push(<Fragment key={key}>{inlineMarkdown(match[4], onWikilinkClick)}</Fragment>)
+      }
     } else if (match[6]) {
       nodes.push(<mark key={key}>{inlineMarkdown(match[6], onWikilinkClick)}</mark>)
     } else if (match[7]) {
