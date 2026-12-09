@@ -37,10 +37,10 @@ export function seedDemo({ persistDir = defaultPersistDir, quiet = false } = {})
 
     const insertTask = db.prepare(
       `INSERT OR IGNORE INTO tasks (
-        title, notes, source_path, section_id, date, due_date, start_time, end_time,
+        title, notes, source_path, source_path_key, section_id, date, due_date, start_time, end_time,
         duration_minutes, priority, status, type, day_period, recurrence_type, recurrence_interval,
         kind, create_key
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
 
     const demoNotes = [
@@ -65,6 +65,7 @@ export function seedDemo({ persistDir = defaultPersistDir, quiet = false } = {})
         note.title,
         note.notes,
         note.source_path,
+        note.source_path.trim().toLowerCase(),
         vaultId,
         null,
         null,
@@ -98,7 +99,7 @@ export function seedDemo({ persistDir = defaultPersistDir, quiet = false } = {})
     let inserted = 0
     for (const t of demoTasks) {
       const res = insertTask.run(
-        t[0], t[1], null, t[2], t[3], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], t[12], 'task', t[13],
+        t[0], t[1], null, null, t[2], t[3], t[3], t[4], t[5], t[6], t[7], t[8], t[9], t[10], t[11], t[12], 'task', t[13],
       )
       inserted += Number(res.changes)
     }
