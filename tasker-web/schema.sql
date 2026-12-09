@@ -7,6 +7,10 @@ CREATE TABLE IF NOT EXISTS sections (
   color TEXT NOT NULL,
   icon TEXT,
   description TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  pinned INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  archived INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -45,6 +49,7 @@ CREATE TABLE IF NOT EXISTS tasks (
   change_token TEXT,
   create_key TEXT UNIQUE,
   deleted INTEGER NOT NULL DEFAULT 0,
+  sort_order INTEGER NOT NULL DEFAULT 0,
   FOREIGN KEY (section_id) REFERENCES sections(id) ON DELETE SET NULL,
   FOREIGN KEY (parent_task_id) REFERENCES tasks(id) ON DELETE SET NULL
 );
@@ -65,6 +70,7 @@ CREATE TABLE IF NOT EXISTS task_tags (
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_sections_create_key ON sections(create_key);
 CREATE INDEX IF NOT EXISTS idx_sections_slug ON sections(slug);
+CREATE INDEX IF NOT EXISTS idx_sections_order ON sections(pinned DESC, sort_order ASC, name ASC);
 CREATE INDEX IF NOT EXISTS idx_tasks_date ON tasks(date);
 CREATE INDEX IF NOT EXISTS idx_tasks_due_date ON tasks(due_date);
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
@@ -80,6 +86,11 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_section_source_path_key
 CREATE UNIQUE INDEX IF NOT EXISTS idx_tasks_spawned_by ON tasks(spawned_by)
   WHERE spawned_by IS NOT NULL AND deleted = 0;
 CREATE INDEX IF NOT EXISTS idx_tasks_kind ON tasks(kind, deleted);
+CREATE INDEX IF NOT EXISTS idx_tasks_sort_order ON tasks(sort_order);
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  name TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 -- Older migration-based installations allowed references to records that were later deleted.
 CREATE TABLE IF NOT EXISTS migration_0006_unresolved (
   relation TEXT NOT NULL,
