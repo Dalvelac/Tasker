@@ -10,6 +10,8 @@ type UnscheduledViewProps = {
   postponed: Task[]
   sections: Section[]
   tasks: Task[]
+  selectedIds?: Set<number>
+  onToggleSelect?: (id: number) => void
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
@@ -19,6 +21,8 @@ export function UnscheduledView({
   sections,
   postponed,
   tasks,
+  selectedIds,
+  onToggleSelect,
   onDeleteTask,
   onToggleTask,
   onUpdateTask,
@@ -45,6 +49,8 @@ export function UnscheduledView({
                 <TaskCard
                   sections={sections}
                   task={task}
+                  selected={selectedIds?.has(task.id)}
+                  onToggleSelect={onToggleSelect}
                   onDelete={onDeleteTask}
                   onToggle={onToggleTask}
                   onUpdate={onUpdateTask}
