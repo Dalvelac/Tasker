@@ -6,6 +6,7 @@ import {
   normalizeChord,
 } from '../features/actions/keyEngine'
 import {
+  actionMap,
   actionRegistry,
   resolveEffectiveBindings,
   type ActionCategory,
@@ -135,16 +136,33 @@ export function ShortcutsView({
     setImportSuccess('')
     try {
       const parsed = JSON.parse(await file.text()) as {
-        profile?: KeybindingProfile
-        keybindings?: Record<string, string | null>
+        profile?: unknown
+        keybindings?: unknown
       }
-      if (!parsed || typeof parsed !== 'object' || !parsed.keybindings || typeof parsed.keybindings !== 'object') {
+      if (
+        !parsed ||
+        typeof parsed !== 'object' ||
+        Array.isArray(parsed) ||
+        !parsed.keybindings ||
+        typeof parsed.keybindings !== 'object' ||
+        Array.isArray(parsed.keybindings)
+      ) {
         throw new Error('Expected JSON with a "keybindings" object.')
       }
-      if (parsed.profile && ['default', 'vim', 'i3'].includes(parsed.profile)) {
-        onProfileChange(parsed.profile)
+      const sanitized: Record<string, string | null> = {}
+      for (const [k, v] of Object.entries(parsed.keybindings as Record<string, unknown>)) {
+        if (!Object.prototype.hasOwnProperty.call(actionMap, k)) {
+          throw new Error(`Unknown action ID "${k}" in keybindings.`)
+        }
+        if (v !== null && (typeof v !== 'string' || !v.trim())) {
+          throw new Error(`Invalid binding for "${k}": expected a non-empty string or null.`)
+        }
+        sanitized[k] = v === null ? null : v.trim()
       }
-      onImportBindings(parsed.keybindings)
+      if (typeof parsed.profile === 'string' && ['default', 'vim', 'i3'].includes(parsed.profile)) {
+        onProfileChange(parsed.profile as KeybindingProfile)
+      }
+      onImportBindings(sanitized)
       setImportSuccess('Keybindings imported successfully.')
     } catch (cause) {
       setImportError(cause instanceof Error ? cause.message : 'Invalid keybinding file')
