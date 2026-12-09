@@ -1,7 +1,7 @@
 {
   "name": "tasker",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Open-source, keyboard-first personal productivity command center inspired by i3, dwm and Vim",
   "type": "module",
   "engines": {
