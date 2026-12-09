@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { Section } from '../features/sections/types'
 import type { BulkTaskAction } from '../features/tasks/api'
-import type { TaskPriority } from '../features/tasks/types'
+import type { Task, TaskPriority } from '../features/tasks/types'
 import { addDays, todayKey } from '../lib/dates'
 
 type BulkActionBarProps = {
-  count: number
+  selectedTasks: Task[]
   sections: Section[]
   busy: boolean
   onAction: (
@@ -15,9 +15,14 @@ type BulkActionBarProps = {
   onClear: () => void
 }
 
-export function BulkActionBar({ count, sections, busy, onAction, onClear }: BulkActionBarProps) {
+export function BulkActionBar({ selectedTasks, sections, busy, onAction, onClear }: BulkActionBarProps) {
   const [customDate, setCustomDate] = useState('')
-  if (count === 0) return null
+  const count = selectedTasks.length
+  if (count < 2) return null
+
+  const hasOpen = selectedTasks.some((t) => t.status !== 'done')
+  const hasDone = selectedTasks.some((t) => t.status === 'done')
+  const hasDated = selectedTasks.some((t) => Boolean(t.date))
 
   const today = todayKey()
   const tomorrow = addDays(today, 1)
@@ -25,17 +30,43 @@ export function BulkActionBar({ count, sections, busy, onAction, onClear }: Bulk
   return (
     <div className="bulk-bar" role="region" aria-label="Bulk task actions">
       <strong className="bulk-bar__count">{count} selected</strong>
+      <span className="bulk-bar__sep" aria-hidden="true" />
       <div className="bulk-bar__actions">
-        <button className="button button--primary" disabled={busy} type="button" onClick={() => void onAction('complete')}>
-          Complete
-        </button>
-        <button className="button" disabled={busy} type="button" onClick={() => void onAction('reopen')}>
-          Reopen
-        </button>
-        <button className="button" disabled={busy} type="button" onClick={() => void onAction('reschedule', { date: today })}>
+        {hasOpen && (
+          <button
+            className="button button--primary bulk-bar__btn"
+            disabled={busy}
+            type="button"
+            onClick={() => void onAction('complete')}
+          >
+            Complete
+          </button>
+        )}
+        {hasDone && (
+          <button
+            className="button bulk-bar__btn"
+            disabled={busy}
+            type="button"
+            onClick={() => void onAction('reopen')}
+          >
+            Reopen
+          </button>
+        )}
+        <span className="bulk-bar__sep" aria-hidden="true" />
+        <button
+          className="button bulk-bar__btn"
+          disabled={busy}
+          type="button"
+          onClick={() => void onAction('reschedule', { date: today })}
+        >
           Today
         </button>
-        <button className="button" disabled={busy} type="button" onClick={() => void onAction('reschedule', { date: tomorrow })}>
+        <button
+          className="button bulk-bar__btn"
+          disabled={busy}
+          type="button"
+          onClick={() => void onAction('reschedule', { date: tomorrow })}
+        >
           Tomorrow
         </button>
         <input
@@ -50,12 +81,20 @@ export function BulkActionBar({ count, sections, busy, onAction, onClear }: Bulk
             if (val) void onAction('reschedule', { date: val })
           }}
         />
-        <button className="button" disabled={busy} type="button" onClick={() => void onAction('clear_date')}>
-          Clear date
-        </button>
+        {hasDated && (
+          <button
+            className="button bulk-bar__btn"
+            disabled={busy}
+            type="button"
+            onClick={() => void onAction('clear_date')}
+          >
+            Clear date
+          </button>
+        )}
+        <span className="bulk-bar__sep" aria-hidden="true" />
         <select
           aria-label="Bulk set priority"
-          className="select"
+          className="select bulk-bar__select"
           disabled={busy}
           value=""
           onChange={(e) => {
@@ -71,7 +110,7 @@ export function BulkActionBar({ count, sections, busy, onAction, onClear }: Bulk
         </select>
         <select
           aria-label="Bulk move to section"
-          className="select"
+          className="select bulk-bar__select"
           disabled={busy}
           value=""
           onChange={(e) => {
@@ -90,22 +129,28 @@ export function BulkActionBar({ count, sections, busy, onAction, onClear }: Bulk
               </option>
             ))}
         </select>
-        <button className="button" disabled={busy} type="button" onClick={() => void onAction('duplicate')}>
+        <span className="bulk-bar__sep" aria-hidden="true" />
+        <button
+          className="button bulk-bar__btn"
+          disabled={busy}
+          type="button"
+          onClick={() => void onAction('duplicate')}
+        >
           Duplicate
         </button>
         <button
-          className="button button--danger"
+          className="button button--danger bulk-bar__btn"
           disabled={busy}
           type="button"
           onClick={() => {
-            if (window.confirm(`Delete ${count} selected task${count === 1 ? '' : 's'}? You can undo or restore from Trash.`)) {
+            if (window.confirm(`Delete ${count} selected tasks? You can undo or restore from Trash.`)) {
               void onAction('delete')
             }
           }}
         >
           Delete
         </button>
-        <button className="button button--ghost" type="button" onClick={onClear}>
+        <button className="button button--ghost bulk-bar__btn" type="button" onClick={onClear}>
           Clear
         </button>
       </div>
