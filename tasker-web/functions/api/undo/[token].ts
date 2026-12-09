@@ -1,4 +1,4 @@
-import type { AppContext } from '../../_shared/db';
+import type { AppContext, D1Value } from '../../_shared/db';
 import { error, json } from '../../_shared/http';
 import { snapshotFields, type TaskRow } from '../../_shared/taskModel';
 
@@ -26,7 +26,7 @@ export async function onRequestPost(context: AppContext) {
     .bind(attempt, token, token, token);
   const guard = ' WHERE id=? AND EXISTS (SELECT 1 FROM task_changes WHERE token=? AND undo_attempt=?)';
   const params = [receipt.task_id, token, attempt] as const;
-  const before: TaskRow | null = receipt.before_json ? JSON.parse(receipt.before_json) : null;
+  const before: Partial<TaskRow> | null = receipt.before_json ? JSON.parse(receipt.before_json) : null;
   const restore = before
     ? db
         .prepare(
@@ -35,7 +35,13 @@ export async function onRequestPost(context: AppContext) {
             ',revision=revision+1,updated_at=CURRENT_TIMESTAMP' +
             guard,
         )
-        .bind(...snapshotFields.map((key) => before[key]), ...params)
+        .bind(
+          ...snapshotFields.map((key): D1Value => {
+            const value = before[key];
+            return value === undefined ? (key === 'sort_order' ? 0 : null) : value;
+          }),
+          ...params,
+        )
     : db
         .prepare('UPDATE tasks SET deleted=1,source_path_key=NULL,change_token=NULL,revision=revision+1' + guard)
         .bind(...params);
