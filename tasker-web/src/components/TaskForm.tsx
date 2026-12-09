@@ -1,6 +1,8 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useMemo, useRef, useState, type FormEvent } from 'react'
+import { parseNaturalTaskInput } from '../../shared/nlParser'
 import type { Section } from '../features/sections/types'
 import type { RecurrenceType, TaskInput, TaskPriority } from '../features/tasks/types'
+import { todayKey } from '../lib/dates'
 import { SectionPicker } from './SectionPicker'
 
 type TaskFormProps = {
@@ -42,10 +44,15 @@ export function TaskForm({
     new Set((defaults.recurrence_days ?? '').split(',').filter(Boolean)),
   )
   const [recurrenceUntil, setRecurrenceUntil] = useState(defaults.recurrence_until ?? '')
+  const [smartParse, setSmartParse] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   const [error, setError] = useState('')
   const lastRequest = useRef({ payload: '', key: '' })
+  const parsed = useMemo(
+    () => (smartParse && title.trim() ? parseNaturalTaskInput(title, sections, todayKey()) : null),
+    [smartParse, title, sections],
+  )
   function toggleWeekday(day: string) {
     setRecurrenceDays((current) => {
       const next = new Set(current)
@@ -72,19 +79,45 @@ export function TaskForm({
     if (isSubmitting) return
     setError('')
     setIsSubmitting(true)
+    const useNl = Boolean(parsed && parsed.tokens.length > 0)
+    const resolvedTitle = useNl ? parsed!.title : title.trim()
+    const resolvedSectionId = sectionId ?? (useNl ? parsed!.section_id : null)
+    const resolvedDate = defaults.date ?? (date || (useNl ? parsed!.date : null))
+    const resolvedStart = startTime || (useNl ? parsed!.start_time : null)
+    const resolvedEnd = useNl ? parsed!.end_time : null
+    const resolvedDuration = useNl ? parsed!.duration_minutes : null
+    const resolvedPriority =
+      priority !== (defaults.priority ?? 'normal') ? priority : ((useNl ? parsed!.priority : null) ?? priority)
+    const resolvedRecType =
+      recurrenceType !== 'none' ? recurrenceType : (useNl ? parsed!.recurrence_type : null)
+    const resolvedRecInterval =
+      recurrenceType !== 'none'
+        ? Number(recurrenceInterval) || 1
+        : useNl && parsed!.recurrence_type
+          ? (parsed!.recurrence_interval ?? 1)
+          : null
+    const resolvedRecDays =
+      recurrenceType === 'weekly'
+        ? serializedWeekdays() || null
+        : useNl && parsed!.recurrence_type === 'weekly'
+          ? parsed!.recurrence_days
+          : null
+
     const input: TaskInput = {
-      title: title.trim(),
+      title: resolvedTitle,
       notes: notes || null,
-      section_id: sectionId,
-      date: defaults.date ?? (date || null),
-      start_time: startTime || null,
-      priority,
+      section_id: resolvedSectionId,
+      date: resolvedDate,
+      start_time: resolvedStart,
+      end_time: resolvedEnd,
+      duration_minutes: resolvedDuration,
+      priority: resolvedPriority,
       status: 'pending',
-      type: 'task',
-      recurrence_type: recurrenceType === 'none' ? null : recurrenceType,
-      recurrence_interval: recurrenceType === 'none' ? null : Number(recurrenceInterval) || 1,
-      recurrence_days: recurrenceType === 'weekly' ? serializedWeekdays() || null : null,
-      recurrence_until: recurrenceType === 'none' ? null : recurrenceUntil || null,
+      type: resolvedStart && resolvedEnd ? 'time_block' : 'task',
+      recurrence_type: resolvedRecType,
+      recurrence_interval: resolvedRecInterval,
+      recurrence_days: resolvedRecDays,
+      recurrence_until: resolvedRecType ? recurrenceUntil || null : null,
     }
     const payload = JSON.stringify(input)
     if (lastRequest.current.payload !== payload) lastRequest.current = { payload, key: crypto.randomUUID() }
@@ -109,10 +142,39 @@ export function TaskForm({
           onChange={(event) => setTitle(event.target.value)}
           required
           data-initial-focus
-          placeholder="Capture a task…"
+          placeholder="Capture a task… (e.g. Study tomorrow 14:00 45m #section !high)"
           value={title}
         />
       </label>
+
+      {parsed && parsed.tokens.length > 0 && (
+        <div className="nl-preview" aria-live="polite">
+          <div className="nl-preview__chips">
+            <span className="nl-preview__title">{parsed.title}</span>
+            {parsed.tokens.map((token, idx) => (
+              <span className={`pill nl-chip nl-chip--${token.kind}`} key={`${token.kind}-${idx}`}>
+                {token.label}
+              </span>
+            ))}
+          </div>
+          <button
+            type="button"
+            className="nl-preview__toggle"
+            onClick={() => setSmartParse(false)}
+            title="Keep literal text without parsing tokens"
+          >
+            Literal
+          </button>
+        </div>
+      )}
+      {!smartParse && (
+        <div className="nl-preview">
+          <span className="nl-preview__muted">Smart parsing disabled for this entry</span>
+          <button type="button" className="nl-preview__toggle" onClick={() => setSmartParse(true)}>
+            Enable
+          </button>
+        </div>
+      )}
 
       {!compact && (
         <label className="form-label">
