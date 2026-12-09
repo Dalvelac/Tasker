@@ -1,7 +1,7 @@
 import { effectiveStatus } from '../../shared/planner'
 import { getTask } from '../features/tasks/api'
 import { viewUrl, followLink } from '../app/routes'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Section } from '../features/sections/types'
 import type { RecurrenceType, Task, TaskInput, TaskPriority, TaskStatus, TaskType } from '../features/tasks/types'
 import {
@@ -19,6 +19,8 @@ type TaskCardProps = {
   task: Task
   sections: Section[]
   readonly?: boolean
+  selected?: boolean
+  onToggleSelect?: (id: number) => void
   onDelete: (id: number, revision?: number) => Promise<void>
   onToggle: (id: number, seen?: Task) => Promise<void>
   onUpdate: (id: number, input: TaskInput) => Promise<void>
@@ -30,7 +32,16 @@ const taskTypes: TaskType[] = ['task', 'event', 'time_block']
 const durationPresets = [30, 60, 90]
 const recurrenceTypes: Array<RecurrenceType | 'none'> = ['none', 'daily', 'weekly', 'monthly']
 
-export function TaskCard({ task, sections, readonly, onDelete, onToggle, onUpdate }: TaskCardProps) {
+export function TaskCard({
+  task,
+  sections,
+  readonly,
+  selected = false,
+  onToggleSelect,
+  onDelete,
+  onToggle,
+  onUpdate,
+}: TaskCardProps) {
   const [sectionId, setSectionId] = useState<number | null>(task.section_id)
   const [title, setTitle] = useState(task.title)
   const [notes, setNotes] = useState(task.notes ?? '')
@@ -49,11 +60,45 @@ export function TaskCard({ task, sections, readonly, onDelete, onToggle, onUpdat
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [isEditing, setIsEditing] = useState(false)
+  const [inlineTitle, setInlineTitle] = useState<string | null>(null)
+  const inlineTitleRef = useRef<HTMLInputElement>(null)
+  const cardRef = useRef<HTMLElement>(null)
   const accent = task.section_color ?? '#9CA3AF'
   const isDone = task.status === 'done'
   const isTimeBlock = task.type === 'time_block'
   const durationLabel = formatDuration(getTaskDurationMinutes(task))
   const recurrenceLabel = formatRecurrenceLabel(task)
+
+  useEffect(() => {
+    const onInlineEdit = (event: Event) => {
+      const targetId = (event as CustomEvent<number>).detail
+      if (targetId === task.id) {
+        setInlineTitle(task.title)
+      }
+    }
+    window.addEventListener('tasker:inline-edit-title', onInlineEdit)
+    return () => window.removeEventListener('tasker:inline-edit-title', onInlineEdit)
+  }, [task.id, task.title])
+
+  const isInlineEditing = inlineTitle !== null
+  useEffect(() => {
+    if (isInlineEditing) {
+      inlineTitleRef.current?.focus()
+      inlineTitleRef.current?.select()
+    }
+  }, [isInlineEditing])
+
+  async function saveInlineTitle() {
+    if (inlineTitle === null) return
+    const trimmed = inlineTitle.trim()
+    setInlineTitle(null)
+    if (!trimmed || trimmed === task.title) {
+      cardRef.current?.focus()
+      return
+    }
+    await perform(() => onUpdate(task.id, { title: trimmed, expectedRevision: task.revision }))
+    cardRef.current?.focus()
+  }
 
   async function perform(action: () => Promise<void>) {
     if (busy) return
@@ -154,23 +199,72 @@ export function TaskCard({ task, sections, readonly, onDelete, onToggle, onUpdat
 
   return (
     <article
-      className={`task-card ${isDone ? 'is-done' : ''} ${isTimeBlock ? 'is-time-block' : ''}`}
+      ref={cardRef}
+      tabIndex={0}
+      className={`task-card ${isDone ? 'is-done' : ''} ${isTimeBlock ? 'is-time-block' : ''} ${selected ? 'is-selected' : ''}`}
       data-task-id={task.id}
+      aria-selected={selected || undefined}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && isEditing) {
+          event.stopPropagation()
+          setIsEditing(false)
+          cardRef.current?.focus()
+        }
+      }}
       onMouseEnter={() => window.dispatchEvent(new CustomEvent('tasker:hover-task', { detail: task.id }))}
       onMouseLeave={() => window.dispatchEvent(new CustomEvent('tasker:hover-task', { detail: null }))}
     >
       <span className="task-card__accent" style={{ background: accent }} />
       <div className="task-card__main">
         <div className="task-card__top">
-          <div>
-            <h3 className="task-card__title">
-              <a
-                href={viewUrl('dashboard', { task: task.id })}
-                onClick={(e) => followLink(e, viewUrl('dashboard', { task: task.id }))}
-              >
-                {task.title}
-              </a>
-            </h3>
+          <div className="task-card__title-wrap">
+            <div className="task-card__heading-row">
+              {onToggleSelect && (
+                <input
+                  type="checkbox"
+                  className="task-card__select"
+                  aria-label={`Select ${task.title}`}
+                  checked={selected}
+                  onChange={() => onToggleSelect(task.id)}
+                />
+              )}
+              {inlineTitle !== null ? (
+                <input
+                  ref={inlineTitleRef}
+                  className="field task-card__inline-title"
+                  aria-label="Edit task title inline"
+                  value={inlineTitle}
+                  onChange={(e) => setInlineTitle(e.target.value)}
+                  onBlur={() => void saveInlineTitle()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      void saveInlineTitle()
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      setInlineTitle(null)
+                      cardRef.current?.focus()
+                    }
+                  }}
+                />
+              ) : (
+                <h3
+                  className="task-card__title"
+                  onDoubleClick={() => {
+                    if (!readonly) setInlineTitle(task.title)
+                  }}
+                  title={readonly ? undefined : 'Double-click or press E to rename inline'}
+                >
+                  <a
+                    href={viewUrl('dashboard', { task: task.id })}
+                    onClick={(e) => followLink(e, viewUrl('dashboard', { task: task.id }))}
+                  >
+                    {task.title}
+                  </a>
+                </h3>
+              )}
+            </div>
             {task.linked_note_id && (
               <a
                 href={viewUrl('obsidian', { note: task.linked_note_id })}
