@@ -1,5 +1,6 @@
 import { navigationItems, type ViewId } from '../../app/navigation.ts'
 import { shortcutStorageKey, type ShortcutAction } from '../shortcuts.ts'
+import type { TaskPriority, TaskStatus } from '../tasks/types'
 import type {
   DashboardWidgetId,
   DensityMode,
@@ -7,6 +8,7 @@ import type {
   InteractionMode,
   KeybindingProfile,
   SmartWorkspace,
+  SmartWorkspaceFilter,
   TaskerConfig,
   ThemeMode,
 } from './types'
@@ -125,6 +127,18 @@ const validProfiles = new Set<KeybindingProfile>(['default', 'vim', 'i3'])
 const validModes = new Set<InteractionMode>(['standard', 'vim-modal'])
 const validViews = new Set<string>(navigationItems.map((item) => item.id))
 const validWidgets = new Set<string>(allDashboardWidgets.map((w) => w.id))
+const validSortBy = new Set<SmartWorkspace['sortBy']>(['default', 'priority', 'date', 'duration', 'title'])
+const validGroupBy = new Set<SmartWorkspace['groupBy']>(['none', 'section', 'priority', 'date'])
+const validPriorities = new Set<TaskPriority>(['low', 'normal', 'high', 'urgent'])
+const validStatuses = new Set<TaskStatus>(['pending', 'in_progress', 'done', 'cancelled', 'postponed'])
+const validDateWindows = new Set<NonNullable<SmartWorkspaceFilter['dateWindow']>>([
+  'all',
+  'overdue',
+  'today',
+  'week',
+  'unscheduled',
+  'dated',
+])
 
 export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig } | { ok: false; errors: string[] } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -155,20 +169,105 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
   if (input.interactionMode !== undefined && !validModes.has(input.interactionMode as InteractionMode)) {
     errors.push('interactionMode must be "standard" or "vim-modal".')
   }
-  if (input.keybindings !== undefined && (typeof input.keybindings !== 'object' || input.keybindings === null || Array.isArray(input.keybindings))) {
-    errors.push('keybindings must be an object mapping action IDs to key strings or null.')
-  }
-
-  if (errors.length > 0) return { ok: false, errors }
 
   const keybindings: Record<string, string | null> = {}
-  if (input.keybindings && typeof input.keybindings === 'object') {
-    for (const [k, v] of Object.entries(input.keybindings as Record<string, unknown>)) {
-      if (v === null || (typeof v === 'string' && v.trim().length > 0)) {
-        keybindings[k] = v === null ? null : v.trim()
+  if (input.keybindings !== undefined) {
+    if (typeof input.keybindings !== 'object' || input.keybindings === null || Array.isArray(input.keybindings)) {
+      errors.push('keybindings must be an object mapping action IDs to key strings or null.')
+    } else {
+      for (const [k, v] of Object.entries(input.keybindings as Record<string, unknown>)) {
+        if (v === null || (typeof v === 'string' && v.trim().length > 0)) {
+          keybindings[k] = v === null ? null : v.trim()
+        } else {
+          errors.push(`keybindings["${k}"] must be a non-empty string or null.`)
+        }
       }
     }
   }
+
+  let smartWorkspaces: SmartWorkspace[] = defaults.smartWorkspaces
+  if (input.smartWorkspaces !== undefined) {
+    if (!Array.isArray(input.smartWorkspaces)) {
+      errors.push('smartWorkspaces must be an array.')
+    } else {
+      const normalized: SmartWorkspace[] = []
+      input.smartWorkspaces.forEach((item, index) => {
+        if (!item || typeof item !== 'object' || Array.isArray(item)) {
+          errors.push(`smartWorkspaces[${index}] must be an object.`)
+          return
+        }
+        const ws = item as Record<string, unknown>
+        let hasItemError = false
+        if (typeof ws.id !== 'string' || !ws.id.trim()) {
+          errors.push(`smartWorkspaces[${index}].id must be a non-empty string.`)
+          hasItemError = true
+        }
+        if (typeof ws.name !== 'string' || !ws.name.trim()) {
+          errors.push(`smartWorkspaces[${index}].name must be a non-empty string.`)
+          hasItemError = true
+        }
+        if (!ws.filters || typeof ws.filters !== 'object' || Array.isArray(ws.filters)) {
+          errors.push(`smartWorkspaces[${index}].filters must be an object.`)
+          hasItemError = true
+        }
+        if (hasItemError) return
+
+        const fIn = ws.filters as Record<string, unknown>
+        const filters: SmartWorkspaceFilter = {}
+        if (Array.isArray(fIn.sectionIds)) {
+          filters.sectionIds = fIn.sectionIds.filter(
+            (id): id is number => typeof id === 'number' && Number.isInteger(id),
+          )
+        }
+        if (Array.isArray(fIn.priorities)) {
+          filters.priorities = fIn.priorities.filter(
+            (p): p is TaskPriority => typeof p === 'string' && validPriorities.has(p as TaskPriority),
+          )
+        }
+        if (Array.isArray(fIn.statuses)) {
+          filters.statuses = fIn.statuses.filter(
+            (s): s is TaskStatus => typeof s === 'string' && validStatuses.has(s as TaskStatus),
+          )
+        }
+        if (
+          typeof fIn.dateWindow === 'string' &&
+          validDateWindows.has(fIn.dateWindow as NonNullable<SmartWorkspaceFilter['dateWindow']>)
+        ) {
+          filters.dateWindow = fIn.dateWindow as SmartWorkspaceFilter['dateWindow']
+        }
+        if (typeof fIn.maxDurationMinutes === 'number' && Number.isFinite(fIn.maxDurationMinutes) && fIn.maxDurationMinutes >= 0) {
+          filters.maxDurationMinutes = fIn.maxDurationMinutes
+        } else if (fIn.maxDurationMinutes === null) {
+          filters.maxDurationMinutes = null
+        }
+        if (typeof fIn.hasLinkedNote === 'boolean') {
+          filters.hasLinkedNote = fIn.hasLinkedNote
+        }
+        if (typeof fIn.query === 'string') {
+          filters.query = fIn.query
+        }
+
+        normalized.push({
+          id: (ws.id as string).trim(),
+          name: (ws.name as string).trim(),
+          icon: typeof ws.icon === 'string' && ws.icon.trim() ? ws.icon.trim() : '◈',
+          color: typeof ws.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(ws.color) ? ws.color : '#38BDF8',
+          filters,
+          sortBy:
+            typeof ws.sortBy === 'string' && validSortBy.has(ws.sortBy as SmartWorkspace['sortBy'])
+              ? (ws.sortBy as SmartWorkspace['sortBy'])
+              : 'default',
+          groupBy:
+            typeof ws.groupBy === 'string' && validGroupBy.has(ws.groupBy as SmartWorkspace['groupBy'])
+              ? (ws.groupBy as SmartWorkspace['groupBy'])
+              : 'none',
+        })
+      })
+      smartWorkspaces = normalized
+    }
+  }
+
+  if (errors.length > 0) return { ok: false, errors }
 
   const sidebarIn = (input.sidebar && typeof input.sidebar === 'object' ? input.sidebar : {}) as Record<string, unknown>
   const workspaceIn = (input.workspace && typeof input.workspace === 'object' ? input.workspace : {}) as Record<string, unknown>
@@ -185,13 +284,6 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
   const hiddenViews = Array.isArray(sidebarIn.hiddenViews)
     ? sidebarIn.hiddenViews.filter((v): v is ViewId => typeof v === 'string' && validViews.has(v))
     : []
-
-  const smartWorkspaces = Array.isArray(input.smartWorkspaces)
-    ? (input.smartWorkspaces.filter(
-        (ws): ws is SmartWorkspace =>
-          Boolean(ws) && typeof ws === 'object' && typeof (ws as SmartWorkspace).id === 'string' && typeof (ws as SmartWorkspace).name === 'string',
-      ))
-    : defaults.smartWorkspaces
 
   const widgetsRaw = Array.isArray(dashboardIn.widgets)
     ? dashboardIn.widgets.filter((w): w is DashboardWidgetId => typeof w === 'string' && validWidgets.has(w))
