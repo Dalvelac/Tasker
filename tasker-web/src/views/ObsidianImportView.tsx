@@ -12,6 +12,7 @@ import type { Task, TaskInput } from '../features/tasks/types'
 type Props = {
   sections: Section[]
   tasks: Task[]
+  plannerTasks?: Task[]
   noteId: number | null
   vaultId: number | null
   onCreateObsidianNote: (id: number, path: string, body?: string) => Promise<number>
@@ -153,8 +154,11 @@ export function ObsidianImportView(p: Props) {
                   <NoteRecord
                     key={selected.id}
                     summary={selected}
+                    allNotes={p.tasks}
+                    linkedTasks={(p.plannerTasks ?? []).filter((t) => t.linked_note_id === selected.id)}
                     startEditing={newNote === selected.id}
                     onEditorOpened={() => setNewNote(null)}
+                    onSelectNote={(note) => navigate(link(note.section_id ?? 0, note.id))}
                     onUpdate={p.onUpdateTask}
                     onCreateTask={p.onCreateTask}
                     onDelete={p.onDeleteTask}
