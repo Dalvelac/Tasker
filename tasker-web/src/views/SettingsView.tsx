@@ -548,10 +548,16 @@ export function SettingsView({
                       type="button"
                       className="button button--primary"
                       onClick={async () => {
-                        await restoreTask(item.id)
-                        await onDataChanged()
-                        await refreshTrash()
-                        setDataNotice(`Restored "${item.title}".`)
+                        setDataError('')
+                        setDataNotice('')
+                        try {
+                          await restoreTask(item.id)
+                          await onDataChanged()
+                          await refreshTrash()
+                          setDataNotice(`Restored "${item.title}".`)
+                        } catch (cause) {
+                          setDataError(cause instanceof Error ? cause.message : 'Could not restore item')
+                        }
                       }}
                     >
                       Restore
