@@ -2,6 +2,11 @@
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
+  transition: grid-template-columns 180ms ease;
+}
+
+.app-shell.is-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
 }
 
 .sidebar {
@@ -12,6 +17,41 @@
   background: var(--surface-sidebar);
   backdrop-filter: blur(20px);
   padding: 22px 16px;
+  overflow-y: auto;
+}
+
+.app-shell.is-sidebar-collapsed .sidebar {
+  width: 0;
+  min-width: 0;
+  padding: 0;
+  border-right: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.app-shell.is-sidebar-collapsed .app-main {
+  padding-left: 58px;
+}
+
+.sidebar-reopen-btn {
+  position: fixed;
+  top: 16px;
+  left: 14px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.sidebar-reopen-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .sidebar__brand {
@@ -238,15 +278,31 @@
 }
 
 @media (max-width: 980px) {
-  .app-shell {
+  .app-shell,
+  .app-shell.is-sidebar-collapsed {
     grid-template-columns: 1fr;
   }
 
-  .sidebar {
+  .sidebar,
+  .app-shell.is-sidebar-collapsed .sidebar {
     position: static;
+    width: auto;
     height: auto;
+    padding: 16px;
     border-right: 0;
     border-bottom: 1px solid var(--border);
+    overflow: visible;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .sidebar__collapse-btn,
+  .sidebar-reopen-btn {
+    display: none;
+  }
+
+  .app-shell.is-sidebar-collapsed .app-main {
+    padding-left: 20px;
   }
 
   .sidebar__nav {
