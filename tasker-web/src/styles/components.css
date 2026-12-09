@@ -1,7 +1,7 @@
 .card {
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(22, 30, 46, 0.92);
+  background: var(--surface-card);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.18);
 }
 
@@ -263,7 +263,7 @@
 .markdown-preview code {
   border: 1px solid var(--border);
   border-radius: 5px;
-  background: rgba(15, 23, 42, 0.72);
+  background: var(--surface-panel);
   color: var(--text-primary);
   padding: 1px 5px;
   font-family: var(--font-mono);
@@ -345,7 +345,7 @@
   overflow: hidden;
   border: 1px solid rgba(56, 189, 248, 0.28);
   border-radius: 8px;
-  background: #080d14;
+  background: var(--surface-code);
 }
 
 .markdown-preview__code-language {
@@ -433,7 +433,7 @@
   min-height: 24px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   color: var(--text-secondary);
   padding: 3px 8px;
   font-family: var(--font-mono);
@@ -502,7 +502,7 @@
   gap: 12px;
   border: 1px dashed rgba(56, 189, 248, 0.44);
   border-radius: var(--radius);
-  background: rgba(22, 30, 46, 0.7);
+  background: var(--surface-card);
   padding: 18px;
   transition:
     background 160ms ease,
@@ -549,14 +549,14 @@
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: rgba(15, 23, 42, 0.46);
+  background: var(--surface-subtle);
 }
 
 .obsidian-vault__folders,
 .obsidian-vault__files {
   min-width: 0;
   border-right: 1px solid var(--border);
-  background: rgba(17, 24, 39, 0.52);
+  background: var(--surface-subtle);
   padding: 14px;
 }
 
@@ -717,7 +717,7 @@
   max-height: none;
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: #0f1622;
+  background: var(--surface-input);
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
 }
 
@@ -802,7 +802,7 @@
 .weekday-button {
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   color: var(--text-secondary);
   padding: 7px 10px;
   font-family: var(--font-mono);
@@ -876,7 +876,7 @@
   width: 100%;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: #0f1622;
+  background: var(--surface-input);
   color: var(--text-primary);
   padding: 9px 10px;
 }
@@ -931,7 +931,7 @@
   overflow: hidden;
   background:
     radial-gradient(circle at 50% 32%, rgba(56, 189, 248, 0.14), transparent 18rem),
-    rgba(22, 30, 46, 0.92);
+    var(--surface-card);
 }
 
 .pomodoro-ring {
@@ -1020,7 +1020,7 @@
   min-width: 118px;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   color: var(--text-secondary);
   padding: 9px 13px;
   font-family: var(--font-mono);
@@ -1121,7 +1121,7 @@
   gap: 12px;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   padding: 12px;
 }
 
@@ -1193,7 +1193,7 @@ kbd {
   border: 1px solid var(--border);
   border-bottom-color: rgba(156, 163, 175, 0.42);
   border-radius: 7px;
-  background: #0f1622;
+  background: var(--surface-input);
   color: var(--text-primary);
   padding: 4px 7px;
   font-family: var(--font-mono);
@@ -1263,7 +1263,7 @@ kbd {
   width: fit-content;
   border: 1px solid var(--border);
   border-radius: 999px;
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   color: var(--text-muted);
   padding: 2px 8px;
   font-family: var(--font-mono);
@@ -1304,7 +1304,7 @@ kbd {
   gap: 10px;
   border: 1px solid rgba(42, 52, 65, 0.72);
   border-radius: 8px;
-  background: rgba(17, 24, 39, 0.42);
+  background: var(--surface-subtle);
   padding: 12px;
 }
 
@@ -1328,7 +1328,7 @@ kbd {
   gap: 12px;
   border: 1px solid var(--border);
   border-radius: 9px;
-  background: rgba(17, 24, 39, 0.62);
+  background: var(--surface-panel);
   padding: 10px;
 }
 
@@ -1419,7 +1419,7 @@ kbd {
 
 .calendar-weekdays {
   border-bottom: 1px solid var(--border);
-  background: rgba(17, 24, 39, 0.72);
+  background: var(--surface-panel);
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
@@ -1437,7 +1437,7 @@ kbd {
   border: 0;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  background: rgba(22, 30, 46, 0.72);
+  background: var(--surface-card);
   color: var(--text-primary);
   padding: 10px;
   text-align: left;
@@ -1453,7 +1453,7 @@ kbd {
 }
 
 .calendar-day.is-muted {
-  background: rgba(17, 24, 39, 0.5);
+  background: var(--surface-subtle);
   color: var(--text-muted);
 }
 
@@ -1522,7 +1522,7 @@ kbd {
   justify-content: space-between;
   border: 1px solid var(--border);
   border-radius: 8px;
-  background: rgba(17, 24, 39, 0.62);
+  background: var(--surface-panel);
   padding: 8px;
 }
 
@@ -1653,3 +1653,4 @@ kbd {
 @media (prefers-reduced-motion:reduce) {
   .task-card,.obsidian-dropzone,.pomodoro-ring__progress { transition:none; }
 }
+
