@@ -90,10 +90,17 @@ test('sidebar workspace bar supports hiding, restoring, and safely deleting a se
   const task = await api(page, 'tasks', 'POST', { title: 'Keep me safe', section_id: sec.id })
   await page.reload()
 
-  // Open sidebar section context menu and hide the section
+  // Open sidebar section context menu and verify it renders unclipped via portal
   await page.getByRole('button', { name: 'Manage Temp Project' }).click()
   const menu = page.getByRole('menu', { name: 'Actions for Temp Project' })
   await menu.waitFor()
+  const [menuBox, sidebarBox] = await Promise.all([
+    menu.boundingBox(),
+    page.locator('aside.sidebar').boundingBox(),
+  ])
+  assert.ok(menuBox && sidebarBox)
+  assert.ok(menuBox.width >= 220, 'context menu should render at full width unclipped')
+  assert.ok(menuBox.x >= sidebarBox.x + sidebarBox.width - 20, 'context menu should escape sidebar bounds')
   await menu.getByRole('menuitem', { name: /Hide from sidebar/ }).click()
 
   // Hidden/archived drawer lets user restore the section cleanly
@@ -211,8 +218,8 @@ test('command palette executes task-scoped complete action against keyboard-focu
   const page = await visit(t, '#/inbox')
   const sec = await api(page, 'sections', 'POST', { name: 'Palette Focus Section', color: '#38BDF8' })
   const target = await api(page, 'tasks', 'POST', { title: 'Palette target task', section_id: sec.id })
-  await page.goto('/#/section?id=' + sec.id)
   await page.reload()
+  await page.locator('aside.sidebar').getByRole('link', { name: /Palette Focus Section/ }).click()
   await card(page, target.id).waitFor()
 
   await page.keyboard.press('j')
@@ -239,8 +246,8 @@ test('switching sections resets SectionWorkspaceView form section_id to the newl
   const page = await visit(t, '#/inbox')
   const secA = await api(page, 'sections', 'POST', { name: 'Section Alpha', color: '#60A5FA' })
   const secB = await api(page, 'sections', 'POST', { name: 'Section Beta', color: '#22C55E' })
-  await page.goto('/#/section?id=' + secA.id)
   await page.reload()
+  await page.locator('aside.sidebar').getByRole('link', { name: /Section Alpha/ }).click()
   await page.getByRole('heading', { name: 'Section Alpha', exact: true }).waitFor()
 
   await page.locator('aside.sidebar').getByRole('link', { name: /Section Beta/ }).click()

@@ -1744,6 +1744,29 @@ kbd {
   border-radius: 999px;
 }
 
+.sidebar__section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.section-icon-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.section-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 36px;
+  padding: 0;
+}
+
 .sidebar__section-name {
   display: inline-flex;
   align-items: center;
@@ -1853,6 +1876,8 @@ kbd {
   position: fixed;
   z-index: 120;
   min-width: 220px;
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   display: grid;
   gap: 2px;
   padding: 6px;

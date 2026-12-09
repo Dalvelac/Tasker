@@ -1,10 +1,20 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { navigationGroups, type ViewId } from '../app/navigation'
 import { navigate, viewUrl } from '../app/routes'
 import type { SmartWorkspace, TaskerConfig } from '../features/config/types'
 import type { Section, SectionInput } from '../features/sections/types'
 import { Dialog } from './Dialog'
-import { ChevronIcon, MoreVerticalIcon, NavIcon, PinIcon, PlusIcon, SidebarToggleIcon } from './NavIcon'
+import {
+  ChevronIcon,
+  MoreVerticalIcon,
+  NavIcon,
+  PinIcon,
+  PlusIcon,
+  SectionIcon,
+  SidebarToggleIcon,
+} from './NavIcon'
+import { hasSectionIcon, sectionIconPresets } from './sectionIcons'
 
 type SidebarProps = {
   activeView: ViewId
@@ -19,7 +29,6 @@ type SidebarProps = {
   onDeleteSection: (id: number) => Promise<void>
 }
 
-const iconPresets = ['⬡', '★', '⚡', '◈', '▣', '⚑', '⌘', '✦', '◉', '◇', '✎', '⌂']
 const colorPresets = ['#38BDF8', '#60A5FA', '#A78BFA', '#22C55E', '#F472B6', '#F59E0B', '#FB7185', '#34D399', '#FACC15']
 
 export function Sidebar({
@@ -57,12 +66,28 @@ export function Sidebar({
         setContextSection(null)
       }
     }
+    const onResize = () => setContextSection(null)
     window.addEventListener('mousedown', close)
     window.addEventListener('keydown', onKey)
+    window.addEventListener('resize', onResize)
     return () => {
       window.removeEventListener('mousedown', close)
       window.removeEventListener('keydown', onKey)
+      window.removeEventListener('resize', onResize)
     }
+  }, [contextSection])
+
+  useLayoutEffect(() => {
+    if (!contextSection || !menuRef.current) return
+    const el = menuRef.current
+    const rect = el.getBoundingClientRect()
+    const pad = 12
+    const maxX = Math.max(pad, window.innerWidth - rect.width - pad)
+    const maxY = Math.max(pad, window.innerHeight - rect.height - pad)
+    const clampedX = Math.min(maxX, Math.max(pad, contextSection.x))
+    const clampedY = Math.min(maxY, Math.max(pad, contextSection.y))
+    el.style.left = `${clampedX}px`
+    el.style.top = `${clampedY}px`
   }, [contextSection])
 
   useEffect(() => {
@@ -108,8 +133,8 @@ export function Sidebar({
 
   function openMenuAtElement(section: Section, el: HTMLElement) {
     const rect = el.getBoundingClientRect()
-    const x = Math.min(window.innerWidth - 230, Math.max(12, rect.right - 20))
-    const y = Math.min(window.innerHeight - 320, Math.max(12, rect.bottom + 4))
+    const x = Math.min(window.innerWidth - 236, Math.max(12, rect.right + 6))
+    const y = Math.min(window.innerHeight - 360, Math.max(12, rect.top))
     setContextSection({ section, x, y })
   }
 
@@ -263,7 +288,13 @@ export function Sidebar({
                           }
                         }}
                       >
-                        <span className="sidebar__section-dot" style={{ background: section.color }} />
+                        {hasSectionIcon(section.icon) ? (
+                          <span className="sidebar__section-icon" style={{ color: section.color }} aria-hidden="true">
+                            <SectionIcon icon={section.icon} size={14} />
+                          </span>
+                        ) : (
+                          <span className="sidebar__section-dot" style={{ background: section.color }} />
+                        )}
                         <span className="sidebar__section-name">
                           {section.pinned && <PinIcon />}
                           {section.name}
@@ -300,7 +331,13 @@ export function Sidebar({
                       <div className="sidebar__hidden-list">
                         {hiddenOrArchived.map((section) => (
                           <div className="sidebar__hidden-row" key={section.id}>
-                            <span className="sidebar__section-dot" style={{ background: section.color }} />
+                            {hasSectionIcon(section.icon) ? (
+                          <span className="sidebar__section-icon" style={{ color: section.color }} aria-hidden="true">
+                            <SectionIcon icon={section.icon} size={14} />
+                          </span>
+                        ) : (
+                          <span className="sidebar__section-dot" style={{ background: section.color }} />
+                        )}
                             <span className="sidebar__hidden-name">
                               {section.name}
                               <small>{section.archived ? ' (archived)' : ' (hidden)'}</small>
@@ -368,113 +405,115 @@ export function Sidebar({
         )}
       </nav>
 
-      {contextSection && (
-        <div
-          ref={menuRef}
-          role="menu"
-          aria-label={`Actions for ${contextSection.section.name}`}
-          className="context-menu"
-          style={{ left: contextSection.x, top: contextSection.y }}
-          onKeyDown={(event) => {
-            const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
-            const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
-            if (event.key === 'ArrowDown') {
-              event.preventDefault()
-              buttons[(idx + 1) % buttons.length]?.focus()
-            } else if (event.key === 'ArrowUp') {
-              event.preventDefault()
-              buttons[(idx - 1 + buttons.length) % buttons.length]?.focus()
-            }
-          }}
-        >
-          <div className="context-menu__title">{contextSection.section.name}</div>
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              setEditingSection(contextSection.section)
-              setContextSection(null)
-            }}
-          >
-            Rename / Edit metadata
-          </button>
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              void onUpdateSection(contextSection.section.id, { pinned: !contextSection.section.pinned }).catch(
-                () => {},
-              )
-              setContextSection(null)
-            }}
-          >
-            {contextSection.section.pinned ? 'Unpin section' : 'Pin to top'}
-          </button>
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              void reorderSection(contextSection.section, -1).catch(() => {})
-              setContextSection(null)
-            }}
-          >
-            Move up
-          </button>
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              void reorderSection(contextSection.section, 1).catch(() => {})
-              setContextSection(null)
-            }}
-          >
-            Move down
-          </button>
-          <hr className="context-menu__sep" />
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              void onUpdateSection(contextSection.section.id, { hidden: true }).catch(() => {})
-              setContextSection(null)
-            }}
-          >
-            Hide from sidebar
-            <small>Keeps tasks visible in planner</small>
-          </button>
-          <button
-            role="menuitem"
-            type="button"
-            onClick={() => {
-              void onUpdateSection(contextSection.section.id, { archived: true }).catch(() => {})
-              setContextSection(null)
-            }}
-          >
-            Archive section
-            <small>Moves out of active sidebar</small>
-          </button>
-          <hr className="context-menu__sep" />
-          <button
-            role="menuitem"
-            type="button"
-            className="context-menu__danger"
-            onClick={() => {
-              const sec = contextSection.section
-              setContextSection(null)
-              if (
-                window.confirm(
-                  `Delete "${sec.name}"? Its tasks move safely to Inbox and its ${sec.note_count} vault notes move to Unfiled notes.`,
-                )
-              ) {
-                void onDeleteSection(sec.id).catch(() => {})
+      {contextSection &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="menu"
+            aria-label={`Actions for ${contextSection.section.name}`}
+            className="context-menu"
+            style={{ left: contextSection.x, top: contextSection.y }}
+            onKeyDown={(event) => {
+              const buttons = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('button') ?? [])]
+              const idx = buttons.indexOf(document.activeElement as HTMLButtonElement)
+              if (event.key === 'ArrowDown') {
+                event.preventDefault()
+                buttons[(idx + 1) % buttons.length]?.focus()
+              } else if (event.key === 'ArrowUp') {
+                event.preventDefault()
+                buttons[(idx - 1 + buttons.length) % buttons.length]?.focus()
               }
             }}
           >
-            Delete section
-            <small>Tasks stay safe in Inbox</small>
-          </button>
-        </div>
-      )}
+            <div className="context-menu__title">{contextSection.section.name}</div>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                setEditingSection(contextSection.section)
+                setContextSection(null)
+              }}
+            >
+              Rename / Edit metadata
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                void onUpdateSection(contextSection.section.id, { pinned: !contextSection.section.pinned }).catch(
+                  () => {},
+                )
+                setContextSection(null)
+              }}
+            >
+              {contextSection.section.pinned ? 'Unpin section' : 'Pin to top'}
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                void reorderSection(contextSection.section, -1).catch(() => {})
+                setContextSection(null)
+              }}
+            >
+              Move up
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                void reorderSection(contextSection.section, 1).catch(() => {})
+                setContextSection(null)
+              }}
+            >
+              Move down
+            </button>
+            <hr className="context-menu__sep" />
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                void onUpdateSection(contextSection.section.id, { hidden: true }).catch(() => {})
+                setContextSection(null)
+              }}
+            >
+              Hide from sidebar
+              <small>Keeps tasks visible in planner</small>
+            </button>
+            <button
+              role="menuitem"
+              type="button"
+              onClick={() => {
+                void onUpdateSection(contextSection.section.id, { archived: true }).catch(() => {})
+                setContextSection(null)
+              }}
+            >
+              Archive section
+              <small>Moves out of active sidebar</small>
+            </button>
+            <hr className="context-menu__sep" />
+            <button
+              role="menuitem"
+              type="button"
+              className="context-menu__danger"
+              onClick={() => {
+                const sec = contextSection.section
+                setContextSection(null)
+                if (
+                  window.confirm(
+                    `Delete "${sec.name}"? Its tasks move safely to Inbox and its ${sec.note_count} vault notes move to Unfiled notes.`,
+                  )
+                ) {
+                  void onDeleteSection(sec.id).catch(() => {})
+                }
+              }}
+            >
+              Delete section
+              <small>Tasks stay safe in Inbox</small>
+            </button>
+          </div>,
+          document.body,
+        )}
 
       {editingSection && (
         <SectionEditorDialog
@@ -519,7 +558,7 @@ function SectionEditorDialog({
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [color, setColor] = useState(initial?.color ?? colorPresets[0])
-  const [icon, setIcon] = useState(initial?.icon ?? '⬡')
+  const [icon, setIcon] = useState(initial?.icon ?? 'folder')
   const [description, setDescription] = useState(initial?.description ?? '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -562,27 +601,31 @@ function SectionEditorDialog({
             onChange={(e) => setName(e.target.value)}
           />
         </label>
-        <div className="form-grid form-grid--columns">
-          <label className="form-label">
-            Color
-            <input className="field" type="color" value={color} onChange={(e) => setColor(e.target.value)} />
-          </label>
-          <label className="form-label">
-            Icon
-            <input className="field" value={icon} onChange={(e) => setIcon(e.target.value)} maxLength={16} />
-          </label>
-        </div>
-        <div className="inline-actions">
-          {iconPresets.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className={`button ${icon === preset ? 'button--primary' : ''}`}
-              onClick={() => setIcon(preset)}
-            >
-              {preset}
-            </button>
-          ))}
+        <label className="form-label">
+          Color
+          <input className="field" type="color" value={color} onChange={(e) => setColor(e.target.value)} />
+        </label>
+        <div className="form-label">
+          <span>Icon</span>
+          <div className="section-icon-grid" role="group" aria-label="Workspace icon">
+            {sectionIconPresets.map((preset) => {
+              const selected = icon === preset.id
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  title={preset.label}
+                  aria-label={preset.label}
+                  aria-pressed={selected}
+                  className={`button section-icon-btn ${selected ? 'button--primary' : ''}`}
+                  style={selected ? { color } : undefined}
+                  onClick={() => setIcon(preset.id)}
+                >
+                  <SectionIcon icon={preset.id} size={16} />
+                </button>
+              )
+            })}
+          </div>
         </div>
         <label className="form-label">
           Description
