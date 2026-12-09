@@ -7,7 +7,10 @@ import { notePathKey } from '../shared/notePathKey.ts'
 const { onRequestPost } = loadFunction<typeof import('../functions/api/tasks/index.ts')>('functions/api/tasks/index.ts')
 const { onRequestPatch } = loadFunction<typeof import('../functions/api/tasks/[id]/index.ts')>('functions/api/tasks/[id]/index.ts')
 const migration4 = readProjectFile('migrations/0004_obsidian_path_key.sql')
-const integrity = readProjectFile('migrations/0006_planner_integrity.sql')
+const integrity =
+  readProjectFile('migrations/0006_planner_integrity.sql') +
+  '\n' +
+  readProjectFile('migrations/0007_workspace_customization.sql')
 const repair = readProjectFile('migrations/0005_repair_obsidian_path_keys.sql')
 
 function setup(t: { after: (fn: () => void) => void }, legacy = false) {
