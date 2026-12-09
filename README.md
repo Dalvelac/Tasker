@@ -45,16 +45,16 @@ Useful root commands:
 ## Application preview
 
 ### Main dashboard
-<img width="2534" height="1281" alt="image" src="https://github.com/user-attachments/assets/02e39e47-1376-4fd1-a976-e082fe7c8b85" />
+<img width="1916" height="1077" alt="image" src="https://github.com/user-attachments/assets/78c35de3-ff19-4f8e-9499-0b28eb7e2c0c" />
 
 ### Quick add task
-<img width="549" height="360" alt="image" src="https://github.com/user-attachments/assets/4c942c5e-98ae-4fca-8231-2a31d38c6b02" />
+<img width="583" height="370" alt="image" src="https://github.com/user-attachments/assets/a1ae4b30-3029-4c8a-9f80-8d3912dfd326" />
 
 ### Editable shortcuts
-<img width="1330" height="767" alt="image" src="https://github.com/user-attachments/assets/d25f39c9-f21b-4bdb-afec-2cd5452a5d0b" />
+<img width="1293" height="992" alt="image" src="https://github.com/user-attachments/assets/b3cc4104-dcba-4dce-8c24-bc8b7e2d6409" />
 
-## .MD Notes Imports [NEW!]
-<img width="1279" height="783" alt="image" src="https://github.com/user-attachments/assets/2c909a99-656d-4cff-859d-a40262d1ea5f" />
+## .MD Notes Imports 
+<img width="1294" height="892" alt="image" src="https://github.com/user-attachments/assets/fc02d6a5-c817-4a7e-a3f6-284de390ee3d" />
 
 ---
 ## Live preview
