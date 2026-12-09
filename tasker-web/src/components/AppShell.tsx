@@ -1,14 +1,38 @@
 import type { ReactNode } from 'react'
 import type { ViewId } from '../app/navigation'
+import type { TaskerConfig } from '../features/config/types'
+import type { Section, SectionInput } from '../features/sections/types'
 import { Sidebar } from './Sidebar'
 
 type AppShellProps = {
   activeView: ViewId
+  activeSectionId: number | null
+  activeSmartId: string | null
+  sections: Section[]
+  config: TaskerConfig
   children: ReactNode
+  statusBar?: ReactNode
   onNavigate: (view: ViewId) => void
+  onUpdateConfig: (updater: (prev: TaskerConfig) => TaskerConfig) => void
+  onCreateSection: (input: SectionInput) => Promise<void>
+  onUpdateSection: (id: number, input: Partial<SectionInput>) => Promise<void>
+  onDeleteSection: (id: number) => Promise<void>
 }
 
-export function AppShell({ activeView, children, onNavigate }: AppShellProps) {
+export function AppShell({
+  activeView,
+  activeSectionId,
+  activeSmartId,
+  sections,
+  config,
+  children,
+  statusBar,
+  onNavigate,
+  onUpdateConfig,
+  onCreateSection,
+  onUpdateSection,
+  onDeleteSection,
+}: AppShellProps) {
   return (
     <div className="app-shell">
       <a
@@ -21,10 +45,22 @@ export function AppShell({ activeView, children, onNavigate }: AppShellProps) {
       >
         Skip to content
       </a>
-      <Sidebar activeView={activeView} onNavigate={onNavigate} />
+      <Sidebar
+        activeView={activeView}
+        activeSectionId={activeSectionId}
+        activeSmartId={activeSmartId}
+        sections={sections}
+        config={config}
+        onNavigate={onNavigate}
+        onUpdateConfig={onUpdateConfig}
+        onCreateSection={onCreateSection}
+        onUpdateSection={onUpdateSection}
+        onDeleteSection={onDeleteSection}
+      />
       <main className="app-main" id="main-content" tabIndex={-1}>
         {children}
       </main>
+      {statusBar}
     </div>
   )
 }
