@@ -99,6 +99,14 @@ export async function onRequestPost(context: AppContext) {
     return error('Backup exceeds maximum single-request import size (20,000 rows).');
   }
 
+  const existingTaskIds = new Set<number>();
+  if (mode === 'merge') {
+    const { results } = await context.env.DB.prepare('SELECT id FROM tasks').all<{ id: number }>();
+    for (const row of results) {
+      existingTaskIds.add(row.id);
+    }
+  }
+
   const statements = [];
   if (mode === 'replace') {
     statements.push(
@@ -136,16 +144,42 @@ export async function onRequestPost(context: AppContext) {
   }
   for (const row of orderedTasks) {
     if (row.id === undefined || row.id === null) continue;
+    const rowId = asScalar(row.id);
+    const numericId = Number(rowId);
+    if (mode === 'merge' && rowId !== '' && Number.isInteger(numericId) && existingTaskIds.has(numericId)) {
+      continue;
+    }
     const refs = (['parent_task_id', 'linked_note_id', 'spawned_by'] as const).filter(
       (col) => row[col] !== undefined && row[col] !== null,
     );
     if (refs.length === 0) continue;
-    statements.push(
-      context.env.DB.prepare(`UPDATE tasks SET ${refs.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).bind(
-        ...refs.map((c) => asScalar(row[c])),
-        asScalar(row.id),
-      ),
-    );
+    if (mode === 'merge') {
+      const assignments: string[] = [];
+      const bindings: D1Value[] = [];
+      for (const col of refs) {
+        const val = asScalar(row[col]);
+        if (col === 'spawned_by') {
+          assignments.push(
+            `spawned_by = CASE WHEN deleted = 0 AND EXISTS (SELECT 1 FROM tasks other WHERE other.deleted = 0 AND other.spawned_by = ? AND other.id != ?) THEN NULL ELSE (SELECT id FROM tasks WHERE id = ?) END`,
+          );
+          bindings.push(val, rowId, val);
+        } else {
+          assignments.push(`${col} = (SELECT id FROM tasks WHERE id = ?)`);
+          bindings.push(val);
+        }
+      }
+      bindings.push(rowId);
+      statements.push(
+        context.env.DB.prepare(`UPDATE tasks SET ${assignments.join(', ')} WHERE id = ?`).bind(...bindings),
+      );
+    } else {
+      statements.push(
+        context.env.DB.prepare(`UPDATE tasks SET ${refs.map((c) => `${c} = ?`).join(', ')} WHERE id = ?`).bind(
+          ...refs.map((c) => asScalar(row[c])),
+          rowId,
+        ),
+      );
+    }
   }
 
   appendInserts('task_tags', taskTagColumns, taskTags);
