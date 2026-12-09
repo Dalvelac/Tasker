@@ -8,13 +8,15 @@ import { sortTasks } from '../features/tasks/utils'
 type InboxViewProps = {
   sections: Section[]
   tasks: Task[]
+  selectedIds?: Set<number>
+  onToggleSelect?: (id: number) => void
   onCreateTask: (input: TaskInput) => Promise<void>
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
 }
 
-export function InboxView({ sections, tasks, onCreateTask, onDeleteTask, onToggleTask, onUpdateTask }: InboxViewProps) {
+export function InboxView({ sections, tasks, selectedIds, onToggleSelect, onCreateTask, onDeleteTask, onToggleTask, onUpdateTask }: InboxViewProps) {
   const inboxTasks = sortTasks(tasks.filter((task) => task.section_id === null && task.status !== 'done'))
 
   return (
@@ -39,6 +41,8 @@ export function InboxView({ sections, tasks, onCreateTask, onDeleteTask, onToggl
                   key={task.id}
                   sections={sections}
                   task={task}
+                  selected={selectedIds?.has(task.id)}
+                  onToggleSelect={onToggleSelect}
                   onDelete={onDeleteTask}
                   onToggle={onToggleTask}
                   onUpdate={onUpdateTask}
