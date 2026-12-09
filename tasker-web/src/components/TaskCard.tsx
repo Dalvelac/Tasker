@@ -71,14 +71,27 @@ export function TaskCard({
 
   useEffect(() => {
     const onInlineEdit = (event: Event) => {
+      if (readonly) return
       const targetId = (event as CustomEvent<number>).detail
-      if (targetId === task.id) {
-        setInlineTitle(task.title)
+      if (targetId !== task.id) return
+      if (
+        document.querySelector('[data-pane]') &&
+        !cardRef.current?.closest('.split-pane.is-active-pane, .workspace-single')
+      ) {
+        return
       }
+      const activeCard =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement.closest<HTMLElement>('[data-task-id]')
+          : null
+      if (activeCard && Number(activeCard.dataset.taskId) === task.id && activeCard !== cardRef.current) {
+        return
+      }
+      setInlineTitle(task.title)
     }
     window.addEventListener('tasker:inline-edit-title', onInlineEdit)
     return () => window.removeEventListener('tasker:inline-edit-title', onInlineEdit)
-  }, [task.id, task.title])
+  }, [task.id, task.title, readonly])
 
   const isInlineEditing = inlineTitle !== null
   useEffect(() => {
