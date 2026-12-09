@@ -159,6 +159,7 @@ export function SectionWorkspaceView({
         <aside className="card card--pad">
           <h3 className="card-title">Add to {section.name}</h3>
           <TaskForm
+            key={section.id}
             compact
             defaults={{ section_id: section.id }}
             sections={sections}
