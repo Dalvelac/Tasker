@@ -37,6 +37,7 @@ export type TaskValues = {
   kind: string;
   linked_note_id: number | null;
   anchor_day: number | null;
+  sort_order: number;
 };
 export type TaskRow = TaskValues & {
   id: number;
@@ -74,6 +75,7 @@ export const valueFields = [
   'kind',
   'linked_note_id',
   'anchor_day',
+  'sort_order',
 ] as const;
 export const editableFields = valueFields.filter(
   (key) => !['source_path_key', 'due_date', 'anchor_day'].includes(key),
@@ -144,6 +146,8 @@ export function taskValues(input: Input, old?: TaskRow): TaskValues {
   if (kind !== 'note' && kind !== 'review' && kind !== 'task') throw new Error('Invalid record kind');
   const linked = optionalInteger(raw.linked_note_id);
   if (linked === undefined || (linked !== null && linked <= 0)) throw new Error('Invalid linked note');
+  const sortOrder = raw.sort_order === undefined ? (old?.sort_order ?? 0) : optionalInteger(raw.sort_order);
+  if (sortOrder === undefined || sortOrder === null) throw new Error('Invalid sort order');
   const key = source && kind !== 'task' ? notePathKey(source) : null;
   const unchangedLegacy =
     old?.source_path_key === null &&
@@ -178,6 +182,7 @@ export function taskValues(input: Input, old?: TaskRow): TaskValues {
     kind,
     linked_note_id: linked,
     anchor_day: anchor,
+    sort_order: sortOrder,
   };
 }
 
