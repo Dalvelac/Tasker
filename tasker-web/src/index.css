@@ -16,9 +16,7 @@ body {
   min-width: 320px;
   min-height: 100vh;
   margin: 0;
-  background:
-    radial-gradient(circle at top left, rgba(56, 189, 248, 0.12), transparent 28rem),
-    linear-gradient(180deg, #0b0f14 0%, #0b0f14 45%, #090c11 100%);
+  background: var(--bg-main);
   color: var(--text-primary);
   font-family: var(--font-sans);
   font-size: 15px;
@@ -27,6 +25,12 @@ body {
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+:root:not([data-theme='light']) body {
+  background:
+    radial-gradient(circle at top left, rgba(56, 189, 248, 0.12), transparent 28rem),
+    linear-gradient(180deg, #0b0f14 0%, #0b0f14 45%, #090c11 100%);
 }
 
 button,
