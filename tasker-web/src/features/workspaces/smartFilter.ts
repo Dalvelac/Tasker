@@ -1,0 +1,51 @@
+import type { SmartWorkspace } from '../config/types'
+import type { Task, TaskPriority } from '../tasks/types'
+import { getTaskDurationMinutes, sortTasks } from '../tasks/utils'
+import { addDays, isBeforeToday, todayKey } from '../../lib/dates'
+
+const priorityOrder: Record<TaskPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
+
+export function evaluateSmartWorkspace(tasks: Task[], ws: SmartWorkspace, today = todayKey()): Task[] {
+  const f = ws.filters
+  const weekEnd = addDays(today, 6)
+  const filtered = tasks.filter((task) => {
+    if (task.status === 'done' && !f.statuses?.includes('done')) return false
+    if (f.sectionIds?.length && (task.section_id === null || !f.sectionIds.includes(task.section_id))) return false
+    if (f.priorities?.length && !f.priorities.includes(task.priority)) return false
+    if (f.statuses?.length && !f.statuses.includes(task.status)) return false
+    if (f.hasLinkedNote && !task.linked_note_id) return false
+    if (f.maxDurationMinutes != null) {
+      const mins = getTaskDurationMinutes(task)
+      if (!mins || mins > f.maxDurationMinutes) return false
+    }
+    if (f.dateWindow && f.dateWindow !== 'all') {
+      if (f.dateWindow === 'overdue' && !isBeforeToday(task.date)) return false
+      if (f.dateWindow === 'today' && task.date !== today) return false
+      if (f.dateWindow === 'week' && (!task.date || task.date < today || task.date > weekEnd)) return false
+      if (f.dateWindow === 'unscheduled' && task.date !== null) return false
+      if (f.dateWindow === 'dated' && task.date === null) return false
+    }
+    if (f.query?.trim()) {
+      const q = f.query.trim().toLowerCase()
+      const hay = `${task.title} ${task.notes ?? ''} ${task.section_name ?? ''}`.toLowerCase()
+      if (!hay.includes(q)) return false
+    }
+    return true
+  })
+
+  if (ws.sortBy === 'priority') {
+    return [...filtered].sort((a, b) => priorityOrder[a.priority] - priorityOrder[b.priority] || b.id - a.id)
+  }
+  if (ws.sortBy === 'date') {
+    return [...filtered].sort((a, b) => (a.date ?? '9999').localeCompare(b.date ?? '9999'))
+  }
+  if (ws.sortBy === 'duration') {
+    return [...filtered].sort(
+      (a, b) => (getTaskDurationMinutes(a) ?? 9999) - (getTaskDurationMinutes(b) ?? 9999),
+    )
+  }
+  if (ws.sortBy === 'title') {
+    return [...filtered].sort((a, b) => a.title.localeCompare(b.title))
+  }
+  return sortTasks(filtered)
+}
