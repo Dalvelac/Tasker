@@ -18,6 +18,7 @@ interface NotebookEditorProps {
   onPathChange: (value: string) => void
   busy: boolean
   onSave: () => void
+  onWikilinkClick?: (target: string) => void
 }
 
 export function NotebookEditor({
@@ -36,6 +37,7 @@ export function NotebookEditor({
   onPathChange,
   busy,
   onSave,
+  onWikilinkClick,
 }: NotebookEditorProps) {
   return (
     <article className={`obsidian-vault__note ${isFullscreen ? 'is-fullscreen' : ''}`}>
@@ -129,7 +131,7 @@ export function NotebookEditor({
                 value={draft}
               />
             ) : (
-              <MarkdownPreview value={note.notes ?? ''} />
+              <MarkdownPreview value={note.notes ?? ''} onWikilinkClick={onWikilinkClick} />
             )}
           </div>
         </>
