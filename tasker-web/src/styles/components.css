@@ -1668,13 +1668,17 @@ kbd {
   min-width: 0;
 }
 
-.sidebar__density-btn {
+.sidebar__collapse-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 28px;
   height: 28px;
-  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.sidebar__collapse-btn:hover {
+  color: var(--accent);
 }
 
 .sidebar__group-header {

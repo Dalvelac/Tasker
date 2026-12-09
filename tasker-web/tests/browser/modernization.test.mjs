@@ -107,6 +107,15 @@ test('sidebar workspace bar supports hiding, restoring, and safely deleting a se
     (row) => row.section_id === null,
   )
   assert.equal(surviving.title, 'Keep me safe')
+
+  // Collapse and reopen sidebar completely
+  await page.getByRole('button', { name: 'Close sidebar' }).click()
+  const reopenBtn = page.getByRole('button', { name: 'Open sidebar' })
+  await reopenBtn.waitFor()
+  await page.locator('aside.sidebar').waitFor({ state: 'hidden' })
+  await reopenBtn.click()
+  await page.locator('aside.sidebar').waitFor({ state: 'visible' })
+  await page.getByRole('button', { name: 'Close sidebar' }).waitFor()
 })
 
 test('split-pane workspace, shortcuts conflict detection, settings JSON validation, trash recovery, and vault wikilinks', async (t) => {
