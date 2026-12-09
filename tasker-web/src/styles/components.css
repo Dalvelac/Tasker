@@ -370,7 +370,7 @@
 .markdown-preview pre code {
   border: 0;
   background: transparent;
-  color: #d9e7ff;
+  color: var(--text-code);
   padding: 0;
   display: block;
   font-size: 13px;
@@ -974,7 +974,7 @@
   gap: 12px;
   border: 1px solid rgba(56, 189, 248, 0.2);
   border-radius: 999px;
-  background: rgba(11, 15, 20, 0.48);
+  background: var(--surface-panel);
   text-align: center;
 }
 
@@ -1617,7 +1617,7 @@ kbd {
 }
 .native-dialog::backdrop { background: rgb(3 7 18 / 78%); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-.form-error { color: #ffb2b8; overflow-wrap: anywhere; }
+.form-error { color: var(--text-error); overflow-wrap: anywhere; }
 .obsidian-dropzone__message { overflow-wrap: anywhere; }
 .hotkey-status { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; }
 .hotkey-status button { max-width:100%; overflow-wrap:anywhere; }

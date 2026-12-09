@@ -13,6 +13,8 @@
   --text-primary: #e5e7eb;
   --text-secondary: #9ca3af;
   --text-muted: #a0adbf;
+  --text-code: #d9e7ff;
+  --text-error: #ffb2b8;
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
   --success: #22c55e;
@@ -48,6 +50,8 @@
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #64748b;
+  --text-code: #0f172a;
+  --text-error: #dc2626;
   --heat-0: #e2e8f0;
 }
 
