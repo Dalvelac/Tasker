@@ -2,6 +2,7 @@ import { Fragment, type ReactNode } from 'react'
 
 type MarkdownPreviewProps = {
   value: string
+  onWikilinkClick?: (target: string) => void
 }
 
 function leadingFence(line: string) {
@@ -45,7 +46,7 @@ function isTableStart(lines: string[], index: number) {
   return lines[index]?.includes('|') && Boolean(lines[index + 1]?.includes('|')) && isTableSeparator(lines[index + 1])
 }
 
-function inlineMarkdown(text: string) {
+function inlineMarkdown(text: string, onWikilinkClick?: (target: string) => void) {
   const cleanText = text.replace(/%%.*?%%/g, '')
   const nodes: ReactNode[] = []
   const pattern =
@@ -70,25 +71,39 @@ function inlineMarkdown(text: string) {
       )
     } else if (match[3]) {
       const [target, alias] = match[3].split('|')
-      nodes.push(
-        <span className="markdown-preview__wikilink" key={key}>
-          {alias || target}
-        </span>,
-      )
+      const cleanTarget = target.trim()
+      if (onWikilinkClick) {
+        nodes.push(
+          <button
+            type="button"
+            className="markdown-preview__wikilink markdown-preview__wikilink--button"
+            key={key}
+            onClick={() => onWikilinkClick(cleanTarget)}
+          >
+            {alias || cleanTarget}
+          </button>,
+        )
+      } else {
+        nodes.push(
+          <span className="markdown-preview__wikilink" key={key}>
+            {alias || cleanTarget}
+          </span>,
+        )
+      }
     } else if (match[4] && match[5]) {
       nodes.push(
         <a href={match[5]} key={key} rel="noreferrer" target={match[5].startsWith('http') ? '_blank' : undefined}>
-          {inlineMarkdown(match[4])}
+          {inlineMarkdown(match[4], onWikilinkClick)}
         </a>,
       )
     } else if (match[6]) {
-      nodes.push(<mark key={key}>{inlineMarkdown(match[6])}</mark>)
+      nodes.push(<mark key={key}>{inlineMarkdown(match[6], onWikilinkClick)}</mark>)
     } else if (match[7]) {
-      nodes.push(<del key={key}>{inlineMarkdown(match[7])}</del>)
+      nodes.push(<del key={key}>{inlineMarkdown(match[7], onWikilinkClick)}</del>)
     } else if (match[8] || match[9]) {
-      nodes.push(<strong key={key}>{inlineMarkdown(match[8] ?? match[9])}</strong>)
+      nodes.push(<strong key={key}>{inlineMarkdown(match[8] ?? match[9], onWikilinkClick)}</strong>)
     } else {
-      nodes.push(<em key={key}>{inlineMarkdown(match[10] ?? match[11])}</em>)
+      nodes.push(<em key={key}>{inlineMarkdown(match[10] ?? match[11], onWikilinkClick)}</em>)
     }
 
     cursor = match.index + token.length
@@ -107,16 +122,16 @@ function headingNode(level: number, key: string, children: ReactNode) {
   return <h6 key={key}>{children}</h6>
 }
 
-function renderLineBreakLines(lines: string[]) {
+function renderLineBreakLines(lines: string[], onWikilinkClick?: (target: string) => void) {
   return lines.map((line, lineIndex) => (
     <Fragment key={`${line}-${lineIndex}`}>
-      {inlineMarkdown(line)}
+      {inlineMarkdown(line, onWikilinkClick)}
       {lineIndex < lines.length - 1 && <br />}
     </Fragment>
   ))
 }
 
-export function MarkdownPreview({ value }: MarkdownPreviewProps) {
+export function MarkdownPreview({ value, onWikilinkClick }: MarkdownPreviewProps) {
   const lines = value.replace(/\r\n?/g, '\n').split('\n')
   const nodes: ReactNode[] = []
   let index = 0
@@ -188,7 +203,7 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
             <thead>
               <tr>
                 {headers.map((header, headerIndex) => (
-                  <th key={`${header}-${headerIndex}`}>{inlineMarkdown(header)}</th>
+                  <th key={`${header}-${headerIndex}`}>{inlineMarkdown(header, onWikilinkClick)}</th>
                 ))}
               </tr>
             </thead>
@@ -196,7 +211,7 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
               {rows.map((row, rowIndex) => (
                 <tr key={`row-${rowIndex}`}>
                   {headers.map((_, cellIndex) => (
-                    <td key={`cell-${rowIndex}-${cellIndex}`}>{inlineMarkdown(row[cellIndex] ?? '')}</td>
+                    <td key={`cell-${rowIndex}-${cellIndex}`}>{inlineMarkdown(row[cellIndex] ?? '', onWikilinkClick)}</td>
                   ))}
                 </tr>
               ))}
@@ -209,7 +224,7 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
 
     const heading = line.match(/^(#{1,6})\s+(.+)$/)
     if (heading) {
-      nodes.push(headingNode(heading[1].length, `heading-${index}`, inlineMarkdown(heading[2])))
+      nodes.push(headingNode(heading[1].length, `heading-${index}`, inlineMarkdown(heading[2], onWikilinkClick)))
       index += 1
       continue
     }
@@ -236,7 +251,7 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
         items.push(
           <li className={isTask ? 'markdown-preview__task' : undefined} key={`item-${index}`}>
             {isTask && <input checked={checked} readOnly type="checkbox" />}
-            {inlineMarkdown(itemMatch[4])}
+            {inlineMarkdown(itemMatch[4], onWikilinkClick)}
           </li>,
         )
         index += 1
@@ -261,13 +276,13 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
           <div className={`markdown-preview__callout markdown-preview__callout--${callout[1].toLowerCase()}`} key={`callout-${index}`}>
             <div className="markdown-preview__callout-title">
               <span>{callout[1]}</span>
-              {inlineMarkdown(callout[3] || callout[1])}
+              {inlineMarkdown(callout[3] || callout[1], onWikilinkClick)}
             </div>
-            {quoteLines.length > 1 && <div className="markdown-preview__callout-body">{renderLineBreakLines(quoteLines.slice(1))}</div>}
+            {quoteLines.length > 1 && <div className="markdown-preview__callout-body">{renderLineBreakLines(quoteLines.slice(1), onWikilinkClick)}</div>}
           </div>,
         )
       } else {
-        nodes.push(<blockquote key={`quote-${index}`}>{renderLineBreakLines(quoteLines)}</blockquote>)
+        nodes.push(<blockquote key={`quote-${index}`}>{renderLineBreakLines(quoteLines, onWikilinkClick)}</blockquote>)
       }
       continue
     }
@@ -288,7 +303,7 @@ export function MarkdownPreview({ value }: MarkdownPreviewProps) {
       index += 1
     }
 
-    nodes.push(<p key={`paragraph-${index}`}>{renderLineBreakLines(paragraphLines)}</p>)
+    nodes.push(<p key={`paragraph-${index}`}>{renderLineBreakLines(paragraphLines, onWikilinkClick)}</p>)
   }
 
   return <div className="markdown-preview">{nodes}</div>
