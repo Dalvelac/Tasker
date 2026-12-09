@@ -26,7 +26,7 @@ export function loadFunction<T>(path: string): T {
       compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2023 },
     })
     runInNewContext(outputText, {
-      exports, Response, Request, URL, Date, Error, crypto, Intl,
+      exports, Response, Request, Headers, URL, Date, Error, crypto, Intl,
       require: (name: string) => {
         if (!name.startsWith('.')) throw new Error(`Unexpected external import: ${name}`)
         return load(resolve(dirname(file), name))

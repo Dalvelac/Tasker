@@ -227,11 +227,11 @@ test('switching sections resets SectionWorkspaceView form section_id to the newl
   const secB = await api(page, 'sections', 'POST', { name: 'Section Beta', color: '#22C55E' })
   await page.goto('/#/section?id=' + secA.id)
   await page.reload()
-  await page.getByRole('heading', { name: 'Section Alpha' }).waitFor()
+  await page.getByRole('heading', { name: 'Section Alpha', exact: true }).waitFor()
 
   await page.locator('aside.sidebar').getByRole('link', { name: /Section Beta/ }).click()
   await page.waitForURL('**/#/section?id=' + secB.id)
-  await page.getByRole('heading', { name: 'Section Beta' }).waitFor()
+  await page.getByRole('heading', { name: 'Section Beta', exact: true }).waitFor()
   await page.getByRole('button', { name: 'Add to Section Beta' }).waitFor()
 
   await page.locator('main aside').getByLabel('Title').fill('Task created in Beta')
@@ -246,14 +246,14 @@ test('switching sections resets SectionWorkspaceView form section_id to the newl
 
   await page.locator('aside.sidebar').getByRole('link', { name: /Section Alpha/ }).click()
   await page.waitForURL('**/#/section?id=' + secA.id)
-  await page.getByRole('heading', { name: 'Section Alpha' }).waitFor()
+  await page.getByRole('heading', { name: 'Section Alpha', exact: true }).waitFor()
   assert.equal(await page.getByRole('link', { name: 'Task created in Beta' }).count(), 0)
 })
 
 test('light theme applies readable dark contrast colors to code blocks and form errors', async (t) => {
   const page = await visit(t, '#/inbox')
   const codeTask = await api(page, 'tasks', 'POST', {
-    title: 'Light contrast sample',
+    title: 'Light contrast preview',
     notes: '```js\nconst readable = true\n```',
   })
 
