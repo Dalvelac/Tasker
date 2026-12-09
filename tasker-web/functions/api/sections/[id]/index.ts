@@ -1,12 +1,16 @@
 import type { AppContext, D1Value } from '../../../_shared/db';
 import { error, getNumericParam, json, readJson } from '../../../_shared/http';
-import { optionalString, slugify } from '../../../_shared/validation';
+import { optionalInteger, optionalString, slugify } from '../../../_shared/validation';
 
 type SectionInput = {
   name?: string;
   color?: string;
   icon?: string | null;
   description?: string | null;
+  sort_order?: number;
+  pinned?: boolean | number;
+  hidden?: boolean | number;
+  archived?: boolean | number;
 };
 
 export async function onRequestPatch(context: AppContext) {
@@ -56,6 +60,34 @@ export async function onRequestPatch(context: AppContext) {
     const value = optionalString(body.description);
     if (value === undefined) return error('Invalid description');
     values.push(value);
+  }
+
+  if (body.sort_order !== undefined) {
+    const sortOrder = optionalInteger(body.sort_order);
+    if (sortOrder === undefined || sortOrder === null) return error('Invalid sort order');
+    updates.push('sort_order = ?');
+    values.push(sortOrder);
+  }
+
+  if (body.pinned !== undefined) {
+    if (typeof body.pinned !== 'boolean' && body.pinned !== 0 && body.pinned !== 1)
+      return error('Invalid pinned flag');
+    updates.push('pinned = ?');
+    values.push(body.pinned ? 1 : 0);
+  }
+
+  if (body.hidden !== undefined) {
+    if (typeof body.hidden !== 'boolean' && body.hidden !== 0 && body.hidden !== 1)
+      return error('Invalid hidden flag');
+    updates.push('hidden = ?');
+    values.push(body.hidden ? 1 : 0);
+  }
+
+  if (body.archived !== undefined) {
+    if (typeof body.archived !== 'boolean' && body.archived !== 0 && body.archived !== 1)
+      return error('Invalid archived flag');
+    updates.push('archived = ?');
+    values.push(body.archived ? 1 : 0);
   }
 
   if (updates.length === 0) {
