@@ -5,11 +5,41 @@
 
 # Tasker
 
-Tasker is an open-source personal productivity and scheduling web application built to organize tasks, sections, daily planning, calendar views and productivity statistics from a single private dashboard.
+Tasker is an open-source, self-hosted, **keyboard-first personal productivity command center** inspired by **i3**, **dwm**, and **Vim**. It combines task management, daily planning, calendar views, a Pomodoro focus timer, tiling split-pane workspaces, and a Markdown/Obsidian vault in one private dashboard backed by Cloudflare Pages Functions and D1 (SQLite).
 
-The project is designed as a lightweight alternative to a traditional to-do app: it combines a task manager, a daily planner, a calendar summary, a quick inbox, an unscheduled task queue, recurring task support and a GitHub-style productivity heatmap.
+> The application source code lives inside [`tasker-web/`](./tasker-web). Architecture and contributor docs live in [`AGENTS.md`](./AGENTS.md), [`docs/ROADMAP.md`](./docs/ROADMAP.md), [`docs/KEYBOARD.md`](./docs/KEYBOARD.md), and [`docs/CONFIGURATION.md`](./docs/CONFIGURATION.md).
 
-> The application source code lives inside [`tasker-web/`](./tasker-web).
+## Quick start (Local)
+
+Requires **Node.js 22.13+** and **npm**.
+
+```bash
+git clone https://github.com/Dalvelac/Tasker.git
+cd Tasker
+npm run setup        # checks environment, installs deps, initializes & migrates local D1
+npm run dev          # starts local API (127.0.0.1:8788) + web UI (127.0.0.1:5173) in one command
+```
+
+Pass `-- --demo` to seed sample tasks and Markdown notes (`npm run setup:demo`), or run with Docker:
+
+```bash
+docker compose up --build
+```
+
+Useful root commands:
+
+- `npm run db:migrate` — Detect and apply any pending SQL migrations safely (`npm run db:migrate:remote` for Cloudflare D1).
+- `npm run db:backup` / `npm run db:restore -- <file>` — Back up (SQLite + portable JSON) and safely restore local data.
+- `npm test` / `npm run test:browser` — Run unit/API/migration tests and Playwright browser end-to-end tests.
+
+## Core keyboard highlights
+
+- `Ctrl+K` (`Alt+D` in i3 profile) — Universal Command Palette (`>` commands, `#` sections, `/` tasks & notes, `+` natural-language capture)
+- `c` — Quick add with offline natural-language parsing (`Study networking tomorrow 14:00 45m #universidad !high`)
+- `j` / `k`, `g g` / `Shift+G` — Focus navigation across tasks; `e` inline rename; `Space` complete; `x` bulk select
+- `g` + key — Multi-key view jumps with live **Which-Key** hints (`g t` Today, `g i` Inbox, `g v` Vault, `g ,` Settings)
+- `Alt+V` / `Alt+E` / `[` `]` — Toggle tiling split-pane workspaces, flip orientation, and switch active pane
+- `?` — Full keyboard shortcut reference (`#/shortcuts` for Default / Vim / i3 profiles & conflict detection)
 
 ## Application preview
 
