@@ -132,3 +132,32 @@ test('renaming historical tasks preserves independent due dates, estimates and u
   assert.equal(row.due_date,'2024-12-05')
   assert.equal(row.duration_minutes,45)
 })
+
+test('undo restores pre-0007 task_changes receipts missing sort_order by defaulting sort_order to 0', async (t) => {
+  const h = planner(t)
+  const created = (await (await h.create({ title: 'After edit', sort_order: 7 })).json()).data as { id: number }
+  const current = h.row(created.id) as Record<string, unknown>
+
+  // Simulate a pre-0007 receipt snapshot that has no sort_order property
+  const legacyBefore: Record<string, unknown> = { ...current }
+  delete legacyBefore.id
+  delete legacyBefore.revision
+  delete legacyBefore.created_at
+  delete legacyBefore.updated_at
+  delete legacyBefore.sort_order
+  legacyBefore.title = 'Original pre-0007 title'
+  legacyBefore.change_token = null
+  legacyBefore.deleted = 0
+
+  const token = 'pre-0007-undo-token'
+  h.sql.prepare('UPDATE tasks SET change_token = ? WHERE id = ?').run(token, created.id)
+  h.sql
+    .prepare('INSERT INTO task_changes (token, task_id, before_json) VALUES (?, ?, ?)')
+    .run(token, created.id, JSON.stringify(legacyBefore))
+
+  const undoRes = await h.undo(token)
+  assert.equal(undoRes.status, 200)
+  const restored = h.row(created.id)
+  assert.equal(restored.title, 'Original pre-0007 title')
+  assert.equal(restored.sort_order, 0)
+})

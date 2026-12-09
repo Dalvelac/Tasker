@@ -16,6 +16,11 @@ const tasksIndex = loadFunction<{
   onRequestGet: (ctx: AppContext) => Promise<Response>
   onRequestPost: (ctx: AppContext) => Promise<Response>
 }>('functions/api/tasks/index.ts')
+const tasksItem = loadFunction<{
+  onRequestGet: (ctx: AppContext) => Promise<Response>
+  onRequestPatch: (ctx: AppContext) => Promise<Response>
+  onRequestDelete: (ctx: AppContext) => Promise<Response>
+}>('functions/api/tasks/[id]/index.ts')
 const tasksBulk = loadFunction<{
   onRequestPost: (ctx: AppContext) => Promise<Response>
 }>('functions/api/tasks/bulk.ts')
@@ -284,4 +289,246 @@ test('data import handles self-referential task->note FKs regardless of ID order
     }),
   })
   assert.equal(missingBulk.status, 404)
+})
+
+test('data import merge mode preserves pre-existing IDs without overwriting relations and handles active spawned_by collisions', async (t) => {
+  const { db, env } = makeEnv(t)
+  db.exec(`
+    INSERT INTO tasks (id, title, kind) VALUES (1, 'Existing parent', 'task');
+    INSERT INTO tasks (id, title, kind, source_path, source_path_key, section_id)
+      VALUES (2, 'Existing note', 'note', 'Existing.md', 'existing.md', 1);
+    INSERT INTO tasks (id, title, kind, parent_task_id, linked_note_id)
+      VALUES (3, 'Existing child', 'task', 1, 2);
+    INSERT INTO tasks (id, title, kind, date, recurrence_type)
+      VALUES (10, 'Recurring root', 'task', '2026-11-18', 'daily');
+    INSERT INTO tasks (id, title, kind, parent_task_id, spawned_by, deleted)
+      VALUES (11, 'Existing active successor', 'task', 10, 10, 0);
+  `)
+
+  const mergeBackup = {
+    format: 'tasker-backup-v1',
+    mode: 'merge',
+    tables: {
+      sections: [],
+      tags: [],
+      task_tags: [],
+      tasks: [
+        { id: 3, title: 'Colliding overwrite attempt', parent_task_id: 20, linked_note_id: 21, spawned_by: 10 },
+        { id: 20, title: 'Imported parent', kind: 'task' },
+        {
+          id: 21,
+          title: 'Imported note',
+          kind: 'note',
+          source_path: 'Imported.md',
+          source_path_key: 'imported.md',
+          section_id: 1,
+        },
+        { id: 22, title: 'Imported child', kind: 'task', parent_task_id: 20, linked_note_id: 21 },
+        { id: 30, title: 'Imported spawned_by collision', kind: 'task', parent_task_id: 10, spawned_by: 10, deleted: 0 },
+      ],
+    },
+  }
+
+  const res = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import?mode=merge', {
+      method: 'POST',
+      body: JSON.stringify(mergeBackup),
+    }),
+  })
+  assert.equal(res.status, 200)
+
+  const existing = db
+    .prepare('SELECT title, parent_task_id, linked_note_id, spawned_by FROM tasks WHERE id = 3')
+    .get() as { title: string; parent_task_id: number | null; linked_note_id: number | null; spawned_by: number | null }
+  assert.equal(existing.title, 'Existing child')
+  assert.equal(existing.parent_task_id, 1)
+  assert.equal(existing.linked_note_id, 2)
+  assert.equal(existing.spawned_by, null)
+
+  const importedChild = db
+    .prepare('SELECT parent_task_id, linked_note_id FROM tasks WHERE id = 22')
+    .get() as { parent_task_id: number | null; linked_note_id: number | null }
+  assert.equal(importedChild.parent_task_id, 20)
+  assert.equal(importedChild.linked_note_id, 21)
+
+  const activeSuccessor = db
+    .prepare('SELECT spawned_by, deleted FROM tasks WHERE id = 11')
+    .get() as { spawned_by: number | null; deleted: number }
+  assert.equal(activeSuccessor.spawned_by, 10)
+  assert.equal(activeSuccessor.deleted, 0)
+
+  const collidingImport = db
+    .prepare('SELECT title, parent_task_id, spawned_by FROM tasks WHERE id = 30')
+    .get() as { title: string; parent_task_id: number | null; spawned_by: number | null }
+  assert.equal(collidingImport.title, 'Imported spawned_by collision')
+  assert.equal(collidingImport.parent_task_id, 10)
+  assert.equal(collidingImport.spawned_by, null)
+})
+
+test('restoring a deleted recurring successor succeeds when a newer active successor already holds spawned_by', async (t) => {
+  const { db, env } = makeEnv(t)
+  const parentRes = await tasksIndex.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({ title: 'Daily habit', date: '2026-11-18', recurrence_type: 'daily' }),
+    }),
+  })
+  assert.equal(parentRes.status, 201)
+  const parentId = ((await parentRes.json()) as { data: { id: number } }).data.id
+
+  // Complete parent -> spawns first recurring successor
+  const complete1 = await tasksItem.onRequestPatch({
+    env,
+    params: { id: String(parentId) },
+    request: new Request(`http://localhost/api/tasks/${parentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'done' }),
+    }),
+  })
+  assert.equal(complete1.status, 200)
+  const child1 = db
+    .prepare('SELECT id FROM tasks WHERE spawned_by = ? AND deleted = 0')
+    .get(parentId) as { id: number }
+  assert.ok(child1)
+
+  // Soft-delete first successor
+  const delChild1 = await tasksItem.onRequestDelete({
+    env,
+    params: { id: String(child1.id) },
+    request: new Request(`http://localhost/api/tasks/${child1.id}`, { method: 'DELETE' }),
+  })
+  assert.equal(delChild1.status, 200)
+
+  // Reopen and re-complete parent -> spawns newer active successor occupying spawned_by = parentId
+  const reopenParent = await tasksItem.onRequestPatch({
+    env,
+    params: { id: String(parentId) },
+    request: new Request(`http://localhost/api/tasks/${parentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'pending' }),
+    }),
+  })
+  assert.equal(reopenParent.status, 200)
+
+  const complete2 = await tasksItem.onRequestPatch({
+    env,
+    params: { id: String(parentId) },
+    request: new Request(`http://localhost/api/tasks/${parentId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'done' }),
+    }),
+  })
+  assert.equal(complete2.status, 200)
+
+  const child2 = db
+    .prepare('SELECT id FROM tasks WHERE spawned_by = ? AND deleted = 0')
+    .get(parentId) as { id: number }
+  assert.ok(child2)
+  assert.notEqual(child2.id, child1.id)
+
+  // Restoring first successor from trash must succeed (200) without UNIQUE constraint 500
+  const restoreRes = await tasksRestore.onRequestPost({
+    env,
+    params: { id: String(child1.id) },
+    request: new Request(`http://localhost/api/tasks/${child1.id}/restore`, { method: 'POST' }),
+  })
+  assert.equal(restoreRes.status, 200)
+
+  const restoredChild1 = db
+    .prepare('SELECT deleted, spawned_by FROM tasks WHERE id = ?')
+    .get(child1.id) as { deleted: number; spawned_by: number | null }
+  assert.equal(restoredChild1.deleted, 0)
+  assert.equal(restoredChild1.spawned_by, null)
+
+  const activeChild2 = db
+    .prepare('SELECT deleted, spawned_by FROM tasks WHERE id = ?')
+    .get(child2.id) as { deleted: number; spawned_by: number | null }
+  assert.equal(activeChild2.deleted, 0)
+  assert.equal(activeChild2.spawned_by, parentId)
+})
+
+test('bulk clear_date resets postponed tasks to pending and bulk duplicate converts review records to task preserving sort_order', async (t) => {
+  const { env } = makeEnv(t)
+  const postponedRes = await tasksIndex.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Postponed work',
+        status: 'postponed',
+        date: '2099-05-01',
+        start_time: '09:00',
+        end_time: '10:00',
+        day_period: 'morning',
+      }),
+    }),
+  })
+  assert.equal(postponedRes.status, 201)
+  const postponedId = ((await postponedRes.json()) as { data: { id: number } }).data.id
+
+  const clearRes = await tasksBulk.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ ids: [postponedId], action: 'clear_date' }),
+    }),
+  })
+  assert.equal(clearRes.status, 200)
+  const clearBody = ((await clearRes.json()) as { data: { ok: boolean; count: number } }).data
+  assert.equal(clearBody.ok, true)
+  assert.equal(clearBody.count, 1)
+
+  const clearedTask = ((await (
+    await tasksItem.onRequestGet({
+      env,
+      params: { id: String(postponedId) },
+      request: new Request(`http://localhost/api/tasks/${postponedId}`),
+    })
+  ).json()) as {
+    data: { status: string; date: string | null; start_time: string | null; end_time: string | null; day_period: string | null }
+  }).data
+  assert.equal(clearedTask.status, 'pending')
+  assert.equal(clearedTask.date, null)
+  assert.equal(clearedTask.start_time, null)
+  assert.equal(clearedTask.end_time, null)
+  assert.equal(clearedTask.day_period, null)
+
+  const reviewRes = await tasksIndex.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Imported review item',
+        kind: 'review',
+        source_path: 'Notes/Review.md',
+        sort_order: 42,
+      }),
+    }),
+  })
+  assert.equal(reviewRes.status, 201)
+  const reviewId = ((await reviewRes.json()) as { data: { id: number } }).data.id
+
+  const dupRes = await tasksBulk.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks/bulk', {
+      method: 'POST',
+      body: JSON.stringify({ ids: [reviewId], action: 'duplicate' }),
+    }),
+  })
+  assert.equal(dupRes.status, 200)
+  const dupBody = ((await dupRes.json()) as { data: { createdIds: number[] } }).data
+  assert.equal(dupBody.createdIds.length, 1)
+
+  const duplicated = ((await (
+    await tasksItem.onRequestGet({
+      env,
+      params: { id: String(dupBody.createdIds[0]) },
+      request: new Request(`http://localhost/api/tasks/${dupBody.createdIds[0]}`),
+    })
+  ).json()) as { data: { kind: string; source_path: string | null; sort_order: number } }).data
+  assert.equal(duplicated.kind, 'task')
+  assert.equal(duplicated.source_path, null)
+  assert.equal(duplicated.sort_order, 42)
 })
