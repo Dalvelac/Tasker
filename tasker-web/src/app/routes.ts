@@ -1,6 +1,6 @@
 import { flushSync } from 'react-dom'
 import { useLayoutEffect, useState, type MouseEvent } from 'react'
-import { navigationItems, type ViewId } from './navigation'
+import { routableViews, type ViewId } from './navigation'
 
 export function viewUrl(view: ViewId, params: Record<string, string | number | null> = {}) {
   const query = new URLSearchParams()
@@ -12,7 +12,7 @@ export function viewUrl(view: ViewId, params: Record<string, string | number | n
 function readRoute(hash: string) {
   const [path, search] = hash.replace(/^#\/?/, '').split('?')
   return {
-    view: navigationItems.find((item) => item.id === path)?.id ?? ('dashboard' as ViewId),
+    view: (routableViews.includes(path as ViewId) ? (path as ViewId) : 'dashboard') as ViewId,
     params: new URLSearchParams(search),
   }
 }
