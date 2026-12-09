@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { getTask } from '../../tasks/api'
+import { getTask, listTasks } from '../../tasks/api'
 import type { Task, TaskInput } from '../../tasks/types'
 import { useResource } from '../../../lib/useResource'
 import { beforeNavigation, followLink, viewUrl, type NavigationIntent } from '../../../app/routes'
@@ -9,8 +9,11 @@ import { fileName, normalizePath, notePath } from '../utils'
 
 type Props = {
   summary: Task
+  allNotes?: Task[]
+  linkedTasks?: Task[]
   startEditing: boolean
   onEditorOpened: () => void
+  onSelectNote?: (note: Task) => void
   onUpdate: (id: number, input: TaskInput) => Promise<void>
   onDelete: (id: number, revision?: number) => Promise<void>
   onCreateTask: (input: TaskInput) => Promise<number>
@@ -65,8 +68,11 @@ export function NoteRecord({ summary, ...actions }: Props) {
 
 function Editor({
   note,
+  allNotes = [],
+  linkedTasks = [],
   startEditing,
   onEditorOpened,
+  onSelectNote,
   onUpdate,
   onDelete,
   onCreateTask,
@@ -182,6 +188,54 @@ function Editor({
     pending?.cancel()
     setPending(null)
   }
+  const noteStem = fileName(notePath(note)).replace(/\.md$/i, '').toLowerCase()
+  const [remoteBacklinks, setRemoteBacklinks] = useState<Task[]>([])
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    const queries = [...new Set([`[[${note.title}`, `[[${noteStem}`].filter((q) => q.length > 2))]
+    void Promise.all(
+      queries.map((q) =>
+        listTasks({ kind: 'vault', includeDone: true, summary: true, q }, controller.signal).catch(() => []),
+      ),
+    ).then((batches) => {
+      if (!active) return
+      const seen = new Map<number, Task>()
+      for (const rows of batches) {
+        for (const row of rows) {
+          if (row.id !== note.id) seen.set(row.id, row)
+        }
+      }
+      setRemoteBacklinks([...seen.values()])
+    })
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [note.id, note.title, noteStem])
+
+  const localBacklinks = allNotes.filter((other) => {
+    if (other.id === note.id || !other.notes) return false
+    const lower = other.notes.toLowerCase()
+    return (
+      lower.includes(`[[${note.title.toLowerCase()}]]`) ||
+      lower.includes(`[[${note.title.toLowerCase()}|`) ||
+      lower.includes(`[[${noteStem}]]`) ||
+      lower.includes(`[[${noteStem}|`)
+    )
+  })
+  const backlinks = [...new Map([...localBacklinks, ...remoteBacklinks].map((n) => [n.id, n])).values()]
+
+  function handleWikilink(target: string) {
+    if (!onSelectNote) return
+    const clean = target.replace(/\.md$/i, '').trim().toLowerCase()
+    const match = allNotes.find((candidate) => {
+      const stem = fileName(notePath(candidate)).replace(/\.md$/i, '').toLowerCase()
+      return candidate.title.toLowerCase() === clean || stem === clean || notePath(candidate).toLowerCase() === `${clean}.md`
+    })
+    if (match) onSelectNote(match)
+  }
+
   return (
     <div className="note-record">
       {note.kind === 'review' ? (
@@ -273,6 +327,7 @@ function Editor({
         }}
         onDownload={download}
         onSave={() => void save()}
+        onWikilinkClick={onSelectNote ? handleWikilink : undefined}
         onDelete={() =>
           beforeNavigation(() => {
             if (window.confirm('Delete ' + fileName(notePath(note)) + '?'))
@@ -288,6 +343,45 @@ function Editor({
         <p role="alert" className="form-error">
           {error}
         </p>
+      )}
+      {(backlinks.length > 0 || linkedTasks.length > 0) && (
+        <section className="card card--pad note-connections" aria-label="Note connections">
+          {linkedTasks.length > 0 && (
+            <div>
+              <p className="obsidian-vault__label">Linked planner tasks ({linkedTasks.length})</p>
+              <div className="inline-actions">
+                {linkedTasks.map((task) => (
+                  <a
+                    key={task.id}
+                    className="pill"
+                    href={viewUrl('dashboard', { task: task.id })}
+                    onClick={(event) => followLink(event, viewUrl('dashboard', { task: task.id }))}
+                  >
+                    {task.status === 'done' ? '✓ ' : ''}
+                    {task.title}
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+          {backlinks.length > 0 && (
+            <div>
+              <p className="obsidian-vault__label">Backlinks ({backlinks.length})</p>
+              <div className="inline-actions">
+                {backlinks.map((refNote) => (
+                  <button
+                    key={refNote.id}
+                    type="button"
+                    className="pill"
+                    onClick={() => onSelectNote?.(refNote)}
+                  >
+                    [[{refNote.title}]]
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
       )}
       {pending && (
         <Dialog label="Unsaved note" onClose={stay}>
