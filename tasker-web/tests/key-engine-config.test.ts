@@ -81,3 +81,59 @@ test('config validator accepts valid config, clamps splitRatio, and rejects inva
   const badVersion = validateConfig({ version: 99 })
   assert.equal(badVersion.ok, false)
 })
+
+test('config validator rejects malformed smartWorkspaces and invalid keybindings values', () => {
+  const nonArrayWorkspaces = validateConfig({ version: 1, smartWorkspaces: 'not-an-array' })
+  assert.equal(nonArrayWorkspaces.ok, false)
+
+  const missingFilters = validateConfig({
+    version: 1,
+    smartWorkspaces: [{ id: 'broken', name: 'Missing filters' }],
+  })
+  assert.equal(missingFilters.ok, false)
+
+  for (const badFilters of [null, [], 'invalid', 42]) {
+    const res = validateConfig({
+      version: 1,
+      smartWorkspaces: [{ id: 'broken', name: 'Bad filters', filters: badFilters }],
+    })
+    assert.equal(res.ok, false)
+  }
+
+  for (const badBinding of [123, true, ['Q'], { key: 'Q' }, '', '   ']) {
+    const res = validateConfig({
+      version: 1,
+      keybindings: { 'task.quickAdd': badBinding },
+    })
+    assert.equal(res.ok, false)
+
+    const withOtherValid = validateConfig({
+      version: 1,
+      theme: 'light',
+      keybindings: { 'task.moveToday': 'T', 'task.quickAdd': badBinding },
+    })
+    assert.equal(withOtherValid.ok, false)
+  }
+
+  const validOverrides = validateConfig({
+    version: 1,
+    keybindings: { 'task.quickAdd': ' Q ', 'task.delete': null },
+    smartWorkspaces: [
+      {
+        id: 'today-urgent',
+        name: 'Today Urgent',
+        icon: '⚡',
+        color: '#38bdf8',
+        filters: { priorities: ['urgent'], dateWindow: 'today' },
+        sortBy: 'priority',
+        groupBy: 'none',
+      },
+    ],
+  })
+  assert.equal(validOverrides.ok, true)
+  if (validOverrides.ok) {
+    assert.equal(validOverrides.config.keybindings['task.quickAdd'], 'Q')
+    assert.equal(validOverrides.config.keybindings['task.delete'], null)
+    assert.equal(validOverrides.config.smartWorkspaces.length, 1)
+  }
+})

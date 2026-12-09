@@ -172,3 +172,119 @@ test('split-pane workspace, shortcuts conflict detection, settings JSON validati
   assert.match(surfaces.sidebar, /255, 255, 255/)
   assert.match(surfaces.card, /255, 255, 255/)
 })
+
+function parseRgb(color) {
+  const match = color.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/)
+  assert.ok(match, 'Expected rgb/rgba color, got: ' + color)
+  return [Number(match[1]), Number(match[2]), Number(match[3])]
+}
+
+function relativeLuminance([r, g, b]) {
+  const channel = (value) => {
+    const s = value / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+function contrastRatio(fg, bg) {
+  const l1 = relativeLuminance(fg)
+  const l2 = relativeLuminance(bg)
+  return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)
+}
+
+test('command palette executes task-scoped complete action against keyboard-focused task', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const sec = await api(page, 'sections', 'POST', { name: 'Palette Focus Section', color: '#38BDF8' })
+  const target = await api(page, 'tasks', 'POST', { title: 'Palette target task', section_id: sec.id })
+  await page.goto('/#/section?id=' + sec.id)
+  await page.reload()
+  await card(page, target.id).waitFor()
+
+  await page.keyboard.press('j')
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.waitFor()
+  await palette.getByText('Target: Palette target task').waitFor()
+
+  const input = palette.getByRole('combobox', { name: 'Command palette input' })
+  await input.fill('Complete or reopen task')
+  await palette.getByRole('option', { name: /Complete or reopen task/ }).waitFor()
+  await input.press('Enter')
+  await palette.waitFor({ state: 'hidden' })
+
+  await card(page, target.id).getByRole('button', { name: 'Reopen' }).waitFor()
+  const updated = await until(
+    () => api(page, 'tasks/' + target.id),
+    (row) => row.status === 'done',
+  )
+  assert.equal(updated.status, 'done')
+})
+
+test('switching sections resets SectionWorkspaceView form section_id to the newly selected section', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const secA = await api(page, 'sections', 'POST', { name: 'Section Alpha', color: '#60A5FA' })
+  const secB = await api(page, 'sections', 'POST', { name: 'Section Beta', color: '#22C55E' })
+  await page.goto('/#/section?id=' + secA.id)
+  await page.reload()
+  await page.getByRole('heading', { name: 'Section Alpha' }).waitFor()
+
+  await page.locator('aside.sidebar').getByRole('link', { name: /Section Beta/ }).click()
+  await page.waitForURL('**/#/section?id=' + secB.id)
+  await page.getByRole('heading', { name: 'Section Beta' }).waitFor()
+  await page.getByRole('button', { name: 'Add to Section Beta' }).waitFor()
+
+  await page.locator('main aside').getByLabel('Title').fill('Task created in Beta')
+  await page.getByRole('button', { name: 'Add to Section Beta' }).click()
+  await page.getByRole('link', { name: 'Task created in Beta' }).waitFor()
+
+  const [created] = await until(
+    () => api(page, 'tasks?includeDone=true&q=Task%20created%20in%20Beta'),
+    (rows) => rows.length === 1,
+  )
+  assert.equal(created.section_id, secB.id)
+
+  await page.locator('aside.sidebar').getByRole('link', { name: /Section Alpha/ }).click()
+  await page.waitForURL('**/#/section?id=' + secA.id)
+  await page.getByRole('heading', { name: 'Section Alpha' }).waitFor()
+  assert.equal(await page.getByRole('link', { name: 'Task created in Beta' }).count(), 0)
+})
+
+test('light theme applies readable dark contrast colors to code blocks and form errors', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const codeTask = await api(page, 'tasks', 'POST', {
+    title: 'Light contrast sample',
+    notes: '```js\nconst readable = true\n```',
+  })
+
+  await page.goto('/#/settings')
+  await page.getByLabel('Color mode').selectOption('light')
+  await until(
+    () => page.evaluate(() => document.documentElement.dataset.theme),
+    (theme) => theme === 'light',
+  )
+
+  await page.getByRole('tab', { name: 'Config-as-Code (JSON)' }).click()
+  await page.getByRole('textbox', { name: 'Tasker JSON configuration' }).fill('{ "version": 999 }')
+  await page.getByRole('button', { name: 'Validate & Apply JSON' }).click()
+  const formError = page.locator('.form-error').first()
+  await formError.waitFor()
+  const formErrorColor = await formError.evaluate((el) => getComputedStyle(el).color)
+  const formErrorRgb = parseRgb(formErrorColor)
+  assert.ok(
+    contrastRatio(formErrorRgb, [255, 255, 255]) >= 4.5,
+    'Expected dark readable .form-error contrast in light theme, got: ' + formErrorColor,
+  )
+
+  await page.goto('/#/inbox')
+  await card(page, codeTask.id).waitFor()
+  const codeBlock = card(page, codeTask.id).locator('.markdown-preview pre code')
+  await codeBlock.waitFor()
+  const codeColor = await codeBlock.evaluate((el) => getComputedStyle(el).color)
+  const codeRgb = parseRgb(codeColor)
+  assert.ok(codeRgb.every((channel) => channel < 80), 'Expected dark .markdown-preview pre code text, got: ' + codeColor)
+  assert.ok(
+    contrastRatio(codeRgb, [241, 245, 249]) >= 4.5,
+    'Expected WCAG AA contrast for .markdown-preview pre code in light theme, got: ' + codeColor,
+  )
+})
