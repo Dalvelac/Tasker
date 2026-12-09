@@ -18,6 +18,8 @@ import { formatDateKey, isBeforeToday, todayKey } from '../lib/dates'
 type TodayViewProps = {
   sections: Section[]
   tasks: Task[]
+  selectedIds?: Set<number>
+  onToggleSelect?: (id: number) => void
   onCreateTask: (input: TaskInput) => Promise<void>
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
@@ -45,6 +47,8 @@ function getCurrentBlock(tasks: Task[]) {
 export function TodayView({
   sections,
   tasks,
+  selectedIds,
+  onToggleSelect,
   onCreateTask,
   onDeleteTask,
   onToggleTask,
@@ -214,6 +218,8 @@ export function TodayView({
                       key={task.id}
                       sections={sections}
                       task={task}
+                      selected={selectedIds?.has(task.id)}
+                      onToggleSelect={onToggleSelect}
                       onDelete={onDeleteTask}
                       onToggle={onToggleTask}
                       onUpdate={onUpdateTask}
@@ -238,6 +244,8 @@ export function TodayView({
                     key={task.id}
                     sections={sections}
                     task={task}
+                    selected={selectedIds?.has(task.id)}
+                    onToggleSelect={onToggleSelect}
                     onDelete={onDeleteTask}
                     onToggle={onToggleTask}
                     onUpdate={onUpdateTask}
