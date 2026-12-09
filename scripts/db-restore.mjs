@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, readFileSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
 import { extname, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { defaultPersistDir, findLocalD1Sqlite, parseFlagValue } from './lib.mjs'
@@ -7,7 +7,13 @@ import { migrateLocal } from './db-migrate.mjs'
 
 function restoreFromJson(sqlitePath, jsonPath) {
   const raw = JSON.parse(readFileSync(jsonPath, 'utf8'))
-  if (!raw || raw.format !== 'tasker-backup-v1' || !raw.tables || !Array.isArray(raw.tables.tasks)) {
+  if (
+    !raw ||
+    raw.format !== 'tasker-backup-v1' ||
+    !raw.tables ||
+    !Array.isArray(raw.tables.sections) ||
+    !Array.isArray(raw.tables.tasks)
+  ) {
     throw new Error('Invalid backup JSON file: expected format "tasker-backup-v1" with tables.sections and tables.tasks.')
   }
   const db = new DatabaseSync(sqlitePath)
@@ -34,6 +40,10 @@ function restoreFromJson(sqlitePath, jsonPath) {
       insertRows('tags', raw.tables.tags)
       insertRows('tasks', raw.tables.tasks)
       insertRows('task_tags', raw.tables.task_tags)
+      const fkIssues = db.prepare('PRAGMA foreign_key_check;').all()
+      if (fkIssues.length > 0) {
+        throw new Error(`Foreign key integrity check failed after restore: ${JSON.stringify(fkIssues.slice(0, 5))}`)
+      }
       db.exec('COMMIT;')
     } catch (cause) {
       db.exec('ROLLBACK;')
@@ -62,6 +72,9 @@ export function restoreLocal(backupFile, { persistDir = defaultPersistDir } = {}
 
   const ext = extname(source).toLowerCase()
   if (ext === '.sqlite' || ext === '.db') {
+    for (const sidecar of [`${sqlitePath}-wal`, `${sqlitePath}-shm`]) {
+      rmSync(sidecar, { force: true })
+    }
     copyFileSync(source, sqlitePath)
     migrateLocal({ persistDir, quiet: false })
   } else if (ext === '.json') {
