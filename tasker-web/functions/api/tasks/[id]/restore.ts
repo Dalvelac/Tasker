@@ -16,7 +16,18 @@ export async function onRequestPost(context: AppContext) {
 
   await context.env.DB.prepare(
     `UPDATE tasks
-     SET deleted = 0, source_path_key = NULL, change_token = NULL, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+     SET deleted = 0,
+         source_path_key = NULL,
+         change_token = NULL,
+         spawned_by = CASE
+           WHEN spawned_by IS NOT NULL AND EXISTS (
+             SELECT 1 FROM tasks other
+             WHERE other.id != tasks.id AND other.deleted = 0 AND other.spawned_by = tasks.spawned_by
+           ) THEN NULL
+           ELSE spawned_by
+         END,
+         revision = revision + 1,
+         updated_at = CURRENT_TIMESTAMP
      WHERE id = ?`,
   )
     .bind(id)
