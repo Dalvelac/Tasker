@@ -1,0 +1,100 @@
+# AGENTS.md — Tasker Architecture & Engineering Guide
+
+> Persistent reference for human contributors and AI coding agents working on Tasker.
+
+## 1. Vision & Philosophy
+
+Tasker is an open-source, self-hosted, **keyboard-first personal productivity command center** inspired by **i3**, **dwm**, and **Vim**. It combines task management, daily planning, calendar views, a Pomodoro focus timer, and a Markdown/Obsidian vault in one private dashboard backed by Cloudflare Pages Functions and D1 (SQLite).
+
+Core principles:
+- **Minimal mouse dependency**: every primary workflow works via keyboard with explicit focus states.
+- **Tactile density & speed**: low interaction overhead, inline edits, fast navigation, tiling split-pane workspaces.
+- **Configurability & portability**: versioned config-as-code (`tasker.config.v1`), customizable keybinding profiles (`default`, `vim`, `i3`), configurable sidebar workspace bar, and full JSON data export/restore.
+- **Privacy & data ownership**: zero external telemetry, zero mandatory AI services, non-destructive migrations, soft-delete + undo journal.
+
+## 2. Repository Layout
+
+```text
+Tasker/
+├── AGENTS.md                  # This file — architecture, invariants, handover context
+├── package.json               # Root wrapper scripts (setup, dev, build, test, db:*)
+├── scripts/                   # Zero-dependency Node.js DevEx & DB scripts
+│   ├── setup.mjs              # Single-command install, env check, DB init & migrations
+│   ├── dev.mjs                # Unified Wrangler Pages API + Vite dev runner
+│   ├── db-migrate.mjs         # Idempotent D1/SQLite migration runner (local & --remote)
+│   ├── db-backup.mjs          # Local D1 backup (SQLite copy + portable JSON export)
+│   ├── db-restore.mjs         # Safe local D1 restore with automatic safety backup
+│   └── db-seed.mjs            # Optional demonstration data seeder
+├── Dockerfile                 # Containerized self-hosted deployment
+├── docker-compose.yml         # Local Docker Compose setup with persistent volume
+├── docs/
+│   ├── ROADMAP.md             # Dependency-aware roadmap, progress tracker & ADRs
+│   ├── KEYBOARD.md            # Keyboard interaction & binding engine specification
+│   └── CONFIGURATION.md       # Versioned config-as-code schema & migration guide
+└── tasker-web/                # Application workspace (React 19 + TS 6 + Vite 8 + CF Pages)
+    ├── schema.sql             # Canonical fresh-install D1 SQLite schema
+    ├── migrations/            # Ordered non-destructive SQL migrations (0001..0007+)
+    ├── shared/                # Pure TS shared between frontend & Cloudflare Functions
+    │   ├── planner.ts         # isActionable / effectiveStatus semantics
+    │   ├── notePathKey.ts     # Unicode-aware vault note path keys
+    │   └── nlParser.ts        # Deterministic offline natural-language task parser
+    ├── functions/             # Cloudflare Pages Functions API (/api/*)
+    │   ├── _shared/           # DB types, HTTP helpers, validation, taskModel, taskWrites
+    │   └── api/               # REST endpoints (tasks, sections, dashboard, stats, undo, data)
+    ├── src/                   # React 19 SPA
+    │   ├── app/               # App.tsx, navigation.ts, routes.ts
+    │   ├── features/
+    │   │   ├── actions/       # Centralized Action Registry & Keyboard Binding Engine
+    │   │   ├── config/        # Versioned config-as-code store (tasker.config.v1)
+    │   │   ├── navigation/    # Focus manager & directional keyboard navigation
+    │   │   ├── workspaces/    # Split-pane tiling layout & Smart Workspaces (saved filters)
+    │   │   ├── tasks/         # Task types, API client, search hook, sorting/grouping utils
+    │   │   ├── sections/      # Section types & API client
+    │   │   ├── notebooks/     # Markdown vault actions, components, backlinks
+    │   │   ├── stats/         # Productivity statistics & heatmap
+    │   │   └── import/        # Obsidian ZIP/folder importer with resume checkpoints
+    │   ├── components/        # Reusable UI (AppShell, Sidebar, CommandPalette, StatusBar, etc.)
+    │   ├── views/             # Page views (Dashboard, Today, Plan, Calendar, Section, Settings, etc.)
+    │   └── styles/            # tokens.css, layout.css, components.css
+    └── tests/                 # Unit/API tests (node:test + node:sqlite) & Playwright browser tests
+```
+
+## 3. Critical Architectural Invariants (DO NOT BREAK)
+
+1. **Dual-runtime compatibility**:
+   - `tasker-web/functions/` runs on Cloudflare Pages Functions (WebWorker runtime, extensionless TS imports).
+   - `tasker-web/tests/` loads real handlers in-memory using `tests/support/functionHarness.ts` and Node's built-in `node:sqlite`. Never add external npm imports inside `functions/` unless strictly needed and supported by the harness.
+   - `shared/` files may be imported with `.ts` extensions because both `tsconfig.app.json` and `tsconfig.functions.json` enable `allowImportingTsExtensions: true`.
+2. **Database & Migration Safety**:
+   - `schema.sql` must always represent the latest full schema for fresh installs AND must remain structurally consistent with running `migrations/0001..000N` sequentially (verified by `tests/planner-migration.test.ts`).
+   - All migrations must be **non-destructive** and never drop/lose user tasks or notes.
+   - `sections` deletion MUST preserve tasks (`section_id = NULL` -> Inbox) and vault notes (`section_id = NULL` -> Unfiled notes).
+   - Tasks use soft deletion (`deleted = 1`), revision numbers (`If-Match` optimistic concurrency), idempotency keys (`Idempotency-Key` / `create_key`), and transactional undo receipts in `task_changes`.
+3. **Summary-first loading & Draft protection**:
+   - Startup loads planner tasks with `summary=true&kind=planner` and loads vault notes only when needed (`kind=vault`). Full notes are fetched via `GET /api/tasks/:id` on demand.
+   - `NoteRecord` guards unsaved drafts via `tasker:before-navigation` and `sessionStorage` (`tasker.draft.<id>`). Preserve this behavior.
+4. **Browser Test Accessibility Contracts**:
+   - Keep existing accessible roles/names intact:
+     - `Search` button opens dialog `"Search tasks and notes"` with textbox and Enter-to-open behavior.
+     - `?` opens dialog `"Keyboard shortcuts"` (focus trapped & restored on Escape).
+     - `Quick add` button opens dialog `"Quick add task"`.
+     - `TaskCard` buttons: `Done`/`Reopen`, `Edit`/`Close`, `Make block`/`Remove block`, `Delete`, `Save details`.
+     - Sidebar nav links retain accessible names ending in `Inbox`, `Focus Timer`, `Obsidian Import`, etc.
+5. **Wrangler Config Directory in Restricted Environments**:
+   - Wrangler writes logs/config to `$XDG_CONFIG_HOME/.wrangler` (default `~/.config/.wrangler`). In sandboxes/CI where `~/.config` is read-only, set `XDG_CONFIG_HOME` to a writable directory (handled automatically by `scripts/` and `tests/browser/fixtures.mjs`).
+
+## 4. Common Commands
+
+From repository root (`Tasker/`):
+- `npm run setup` — Check Node/npm, install `tasker-web` dependencies, initialize local D1 DB, apply pending migrations (add `--demo` for sample data, `--non-interactive` for CI).
+- `npm run dev` — Start local Cloudflare Pages API (127.0.0.1:8788) + Vite frontend (localhost:5173) in one terminal.
+- `npm run build` — Typecheck (`tsc -b`) and build production frontend bundle.
+- `npm test` — Run all unit, API, parser, migration, and integration tests (`node:test`).
+- `npm run test:browser` — Build and run Playwright end-to-end tests against live Wrangler Pages Dev.
+- `npm run lint` — Run ESLint across `tasker-web`.
+- `npm run db:migrate` — Apply pending migrations locally (pass `--remote` for production D1).
+- `npm run db:backup` / `npm run db:restore` — Back up and restore local D1 database.
+
+## 5. Current Status & Handover Context
+
+See [docs/ROADMAP.md](./docs/ROADMAP.md) for the live workstream status table, completed batches, architectural decisions, test results, and exact recommended next steps.
