@@ -1,13 +1,15 @@
 import { Dialog } from './Dialog'
 import { navigationShortcuts } from '../app/navigation'
-import { shortcutDefinitions, type ShortcutMap } from '../features/shortcuts'
+import { actionRegistry, type ActionCategory, type ActionId } from '../features/actions/registry'
 
 type ShortcutsOverlayProps = {
-  shortcuts: ShortcutMap
+  bindings: Record<ActionId, string | null>
   onClose: () => void
 }
 
-export function ShortcutsOverlay({ shortcuts, onClose }: ShortcutsOverlayProps) {
+const categories: ActionCategory[] = ['Global', 'Task', 'Selection', 'Navigation', 'Workspace', 'System']
+
+export function ShortcutsOverlay({ bindings, onClose }: ShortcutsOverlayProps) {
   return (
     <Dialog label="Keyboard shortcuts" onClose={onClose} wide>
       <div className="modal-header">
@@ -19,18 +21,16 @@ export function ShortcutsOverlay({ shortcuts, onClose }: ShortcutsOverlayProps) 
         </button>
       </div>
       <div className="shortcut-grid">
+        {categories.map((category) => {
+          const items = actionRegistry
+            .filter((action) => action.category === category && bindings[action.id])
+            .map((action) => [bindings[action.id]!, action.title])
+          if (!items.length) return null
+          return <ShortcutGroup key={category} title={category} items={items} />
+        })}
         <ShortcutGroup
-          title="Global"
-          items={shortcutDefinitions
-            .filter((shortcut) => shortcut.group === 'Global')
-            .map((shortcut) => [shortcuts[shortcut.action], shortcut.description])}
-        />
-        <ShortcutGroup title="Navigation" items={navigationShortcuts.map(({ item, key }) => [key, item.label])} />
-        <ShortcutGroup
-          title="Hovered task"
-          items={shortcutDefinitions
-            .filter((shortcut) => shortcut.group === 'Hovered task')
-            .map((shortcut) => [shortcuts[shortcut.action], shortcut.description])}
+          title="Quick views (1–0)"
+          items={navigationShortcuts.map(({ item, key }) => [key, item.label])}
         />
       </div>
     </Dialog>
