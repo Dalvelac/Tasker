@@ -1,3 +1,5 @@
+import type { CalendarConnection } from '../features/calendar/useCalendar'
+import { eventTime, forDay } from '../features/calendar/google'
 import { effectiveStatus } from '../../shared/planner'
 import { viewUrl, followLink } from '../app/routes'
 import { useEffect, useMemo, useState } from 'react'
@@ -11,6 +13,7 @@ import { sortTasks } from '../features/tasks/utils'
 import { addDays, addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey, todayKey } from '../lib/dates'
 
 type CalendarViewProps = {
+  calendar: CalendarConnection
   params: URLSearchParams
   onFilter: (params: Record<string, string | null>) => void
   selectedDate: string | null
@@ -25,7 +28,7 @@ const daySteps = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7],
 const statuses: Array<'all' | TaskStatus> = ['all', 'pending', 'in_progress', 'done', 'cancelled', 'postponed']
 const priorities: Array<'all' | TaskPriority> = ['all', 'low', 'normal', 'high', 'urgent']
 
-export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, selectedDate, month, onSelect }: CalendarViewProps) {
+export function CalendarView({ calendar, params, onFilter, sections, tasks, onCreateTask, selectedDate, month, onSelect }: CalendarViewProps) {
   const sectionId = Number(params.get('section')) || null
   const status = statuses.find(s => s === params.get('status')) ?? 'all'
   const priority = priorities.find(p => p === params.get('priority')) ?? 'all'
@@ -102,6 +105,22 @@ export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, 
         </div>
       </div>
 
+      {calendar.enabled && <details className="calendar-connect card card--pad">
+        <summary>Google Calendar · read only {calendar.connected && (calendar.synced && calendar.range === rangeFrom + '/' + rangeTo
+          ? '· synced ' + calendar.synced : '· sync this month')}</summary>
+        <div className="inline-actions">
+          {!calendar.connected && <button className="button" disabled={calendar.busy}
+            onClick={calendar.ready ? calendar.connect : calendar.enable}>{calendar.ready ? 'Connect Google' : 'Load Google sign-in'}</button>}
+          {calendar.choices.map(c => <label key={c.id}><input type="checkbox" disabled={calendar.busy}
+            checked={calendar.selected.includes(c.id)} onChange={() => calendar.choose(c.id)} /> {c.summary}</label>)}
+          {calendar.connected && <button className="button" disabled={calendar.busy || !calendar.selected.length}
+            onClick={() => void calendar.sync(rangeFrom, rangeTo)}>Sync this month</button>}
+          {(calendar.connected || (calendar.ready && calendar.busy)) &&
+            <button className="button" onClick={() => calendar.disconnect()}>Disconnect</button>}
+        </div>
+        <p className="view-description">Only the last synced month is kept, in this tab. Disconnect or reload to clear events.</p>
+        {calendar.error && <p role="alert">{calendar.error}</p>}
+      </details>}
       <div className="calendar-toolbar card card--pad">
         <SectionPicker filter sections={sections} value={sectionId} onChange={id => filter('section', id ? String(id) : null)} />
         <select
@@ -139,6 +158,7 @@ export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, 
           </div>
           <div className="calendar-grid">
             {calendarDays.map((day) => {
+              const events = forDay(calendar.events, day.key)
               const dayTasks = sortTasks(visibleTasks.filter((task) => task.date === day.key))
 
               return (
@@ -164,9 +184,12 @@ export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, 
                   type="button"
                 >
                   <span className="calendar-day__number">{day.day}</span>
-                  <span className="calendar-day__count">{dayTasks.length}</span>
+                  <span className="calendar-day__count">{dayTasks.length + events.length}</span>
                   <span className="calendar-day__tasks">
-                    {dayTasks.slice(0, 3).map((task) => (
+                    {events.slice(0, dayTasks.length ? 2 : 3).map(e => <span className="calendar-task" key={e.id} title={e.title}>
+                      <span style={{ background: 'var(--accent)' }} />{eventTime(e, day.key)} {e.title}
+                    </span>)}
+                    {dayTasks.slice(0, 3 - Math.min(events.length, 2)).map((task) => (
                       <span
                         className={`calendar-task ${task.type === 'time_block' ? 'is-time-block' : ''}`}
                         key={task.id}
@@ -177,7 +200,7 @@ export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, 
                         {task.title}
                       </span>
                     ))}
-                    {dayTasks.length > 3 && <span className="calendar-more">+{dayTasks.length - 3} more</span>}
+                    {events.length + dayTasks.length > 3 && <span className="calendar-more">+{events.length + dayTasks.length - 3} more</span>}
                   </span>
                 </button>
               )
@@ -205,7 +228,11 @@ export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, 
             Day summary
           </h3>
           <div className="task-list">
-            {selectedTasks.length === 0 ? (
+            {selectedDate && forDay(calendar.events, selectedDate).map(e => <div className="mini-task" key={e.id}>
+              <span style={{ background: 'var(--accent)' }} /><strong>{e.title}</strong>
+              <em>{eventTime(e, selectedDate)} · Google{e.busy ? '' : ' · free'}</em>
+            </div>)}
+            {selectedTasks.length === 0 && (!selectedDate || !forDay(calendar.events, selectedDate).length) ? (
               <EmptyState title="No tasks" detail="This day has no visible tasks for the current filters." />
             ) : (
               selectedTasks.map((task) => (

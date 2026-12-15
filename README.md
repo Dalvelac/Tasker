@@ -1003,3 +1003,5 @@ AGPL-3.0
 ## Author
 
 Built by [Daniel Alves](https://github.com/Dalvelac).
+
+See [optional read-only Google Calendar setup](docs/GOOGLE-CALENDAR.md) for private deployments.

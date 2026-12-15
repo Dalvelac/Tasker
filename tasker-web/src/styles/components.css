@@ -2785,3 +2785,6 @@ kbd {
 .focus-row time, .focus-row span + span { color: var(--text-muted); }
 .focus-row strong { font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .focus-row { grid-template-columns: 1fr 1fr; } }
+.calendar-connect summary { cursor: pointer; font-size: 13px; }
+.calendar-connect .inline-actions { margin-block: 12px; }
+.calendar-connect label { overflow-wrap: anywhere; }

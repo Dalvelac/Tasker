@@ -153,7 +153,8 @@ test('partially successful bulk update reports failures clearly, retains retryab
   const response = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
   await page.getByLabel('Bulk set priority').selectOption('urgent')
   const { data } = await (await response).json()
-  await page.waitForLoadState('networkidle')
+  // The alert renders after the follow-up cache refresh. The page may already be network-idle.
+  await page.getByRole('alert').filter({ hasText: /Updated 1 task; 2 failed/i }).waitFor()
 
   assert.equal(data.count, 1)
   assert.equal(data.errors.length, 2)

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isActionable } from '../../shared/planner'
+import { useCalendar } from '../features/calendar/useCalendar'
 import { AppShell } from '../components/AppShell'
 import { BulkActionBar } from '../components/BulkActionBar'
 import { CommandPalette, type PaletteSubPage } from '../components/CommandPalette'
@@ -70,6 +71,7 @@ export default function App() {
   const [, tick] = useState(0)
 
   const today = todayKey()
+  const calendar = useCalendar()
   const closed = useCallback(() => {
     setOverlay(null)
     setPaletteInitialSubPage(null)
@@ -390,6 +392,7 @@ export default function App() {
       case 'calendar':
         return (
           <CalendarView
+            calendar={calendar}
             params={viewParams}
             onFilter={next => changeParams(next, true)}
             {...common}
