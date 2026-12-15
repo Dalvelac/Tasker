@@ -84,3 +84,9 @@ The last active layout loads when opening Tasker without a route. Direct links s
 Press Enter on a task to open details. Choose a reusable tag or enter a new name and color. The × button removes that tag from the current task. Tag names are case-sensitive. Undo from the planner after closing details. Triage can apply the same tags to multiple tasks.
 
 Alt+G cycles through saved Smart Views. Choose one by name in the sidebar or palette. **New smart view** and **Edit filter** combine any selected sections (including Inbox), any priorities, any selected statuses, all required tags, the date window, keyword, note link, and duration limit. Without a status selection only actionable tasks match. A postponed task becomes pending on its scheduled day. Selecting completed or cancelled explicitly loads those summaries outside the normal startup window. Filters use tag names so they survive a database merge that remaps tag IDs.
+
+## Focus timer
+
+Use Shift+F on a focused task or its **Focus** button to start a linked work session. Alt+P starts, pauses or resumes the timer, Alt+Shift+B starts a break and Alt+Shift+X ends the session after confirmation. Pick a preset or set a custom work duration. **Start break** remembers the break duration. Starting another task prompts before interrupting active work.
+
+The timer continues across navigation, reload and sleep. Session history records finished and interrupted work and breaks. **Time by task** counts elapsed work, excluding pauses and breaks. Focus history stays in the browser's local storage, separate from database backups. It stores a task ID and creation time, without copying titles or notes. Older or removed tasks outside the planner cache appear by number. Nothing is sent to a timer service.

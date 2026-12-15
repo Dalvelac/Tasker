@@ -1,3 +1,4 @@
+import { startTaskFocus } from '../app/startTaskFocus'
 import { taskTags } from '../features/tasks/tags'
 import { effectiveStatus } from '../../shared/planner'
 import { getTask } from '../features/tasks/api'
@@ -334,6 +335,8 @@ export function TaskCard({
           </div>
 
           <div className="task-actions">
+            {!isDone && !readonly && <button className="button" disabled={busy || isEditing}
+              onClick={() => startTaskFocus(task)} type="button">Focus</button>}
             <button
               className="button"
               disabled={busy}

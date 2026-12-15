@@ -1,3 +1,6 @@
+import { focusTotals, maxCustomMinutes, prepare, settle, timeLeft, toggle, type Session } from '../features/focus/session'
+import { persist, readSession, volatileSession } from '../features/focus/store'
+import type { Task } from '../features/tasks/types'
 import { useEffect, useMemo, useState } from 'react'
 
 const presets = [
@@ -8,7 +11,7 @@ const presets = [
 
 const radius = 108
 const circumference = 2 * Math.PI * radius
-const maxCustomMinutes = 720
+
 
 function formatTimer(totalSeconds: number) {
   const hours = Math.floor(totalSeconds / 3600)
@@ -33,53 +36,25 @@ function formatDurationLabel(totalSeconds: number) {
   return totalMinutes === 1 ? '1 minute' : `${totalMinutes} minutes`
 }
 
-type Session = { duration: number; remaining: number; deadline: number | null }
-const focusKey = 'tasker.focus.v1'
-function readSession(): Session {
-  try {
-    const value = JSON.parse(localStorage.getItem(focusKey) || 'null')
-    if (
-      value &&
-      Number.isInteger(value.duration) &&
-      value.duration > 0 &&
-      value.duration <= maxCustomMinutes * 60 &&
-      Number.isInteger(value.remaining) &&
-      value.remaining >= 0 &&
-      value.remaining <= value.duration &&
-      (value.deadline === null || Number.isFinite(value.deadline))
-    )
-      return value
-  } catch {
-    /* Use a fresh session when browser storage is unavailable. */
-  }
-  return { duration: 1800, remaining: 1800, deadline: null }
-}
-function timeLeft(session: Session) {
-  return session.deadline === null
-    ? session.remaining
-    : Math.max(0, Math.ceil((session.deadline - Date.now()) / 1000))
-}
-export function PomodoroView() {
+export function PomodoroView({ tasks }: { tasks: Task[] }) {
   const [session, setSession] = useState(readSession)
+  const [breakMinutes, setBreakMinutes] = useState(String(session.rest / 60))
+  const [pageSize, setPageSize] = useState(10)
+  const totals = useMemo(() => focusTotals(session.history), [session.history])
+  function label(task: Session['task']) {
+    return task ? tasks.find(t => t.id === task.id && t.created_at === task.created)?.title ?? 'Task #' + task.id : 'Unlinked'
+  }
   const [, tick] = useState(0)
   const durationSeconds = session.duration
   const remainingSeconds = timeLeft(session)
   const isRunning = session.deadline !== null && remainingSeconds > 0
-  function persist(next: Session) {
-    setSession(next)
-    try {
-      localStorage.setItem(focusKey, JSON.stringify(next))
-    } catch {
-      /* The timer still runs for this visit. */
-    }
-  }
   const [customHours, setCustomHours] = useState('0')
   const [customMinutes, setCustomMinutes] = useState('45')
   const [isStopConfirming, setIsStopConfirming] = useState(false)
 
   const progress = durationSeconds === 0 ? 0 : remainingSeconds / durationSeconds
   const isComplete = remainingSeconds === 0
-  const hasStarted = remainingSeconds < durationSeconds || isRunning
+  const hasStarted = session.started || isComplete
   const selectedPreset = useMemo(
     () =>
       presets.find((preset) => preset.minutes * 60 === durationSeconds)?.label ??
@@ -88,16 +63,22 @@ export function PomodoroView() {
   )
 
   useEffect(() => {
-    const update = () => tick((value) => value + 1)
-    const sync = (event: StorageEvent) => {
-      if (event.key === focusKey) setSession(readSession())
+    const sync = () => setSession(readSession())
+    const update = () => {
+      const current = readSession()
+      const next = settle(current)
+      if (next !== current) persist(next)
+      tick(value => value + 1)
     }
+    window.addEventListener('tasker:focus-change', sync)
+    update()
     const interval = isRunning ? window.setInterval(update, 500) : undefined
     window.addEventListener('focus', update)
     window.addEventListener('storage', sync)
     document.addEventListener('visibilitychange', update)
     return () => {
       clearInterval(interval)
+      window.removeEventListener('tasker:focus-change', sync)
       window.removeEventListener('focus', update)
       window.removeEventListener('storage', sync)
       document.removeEventListener('visibilitychange', update)
@@ -105,7 +86,7 @@ export function PomodoroView() {
   }, [isRunning])
   function selectPreset(minutes: number) {
     if (hasStarted && !isComplete && !window.confirm('Replace the current focus session?')) return
-    persist({ duration: minutes * 60, remaining: minutes * 60, deadline: null })
+    persist(prepare(readSession(), 'work', minutes * 60))
     setIsStopConfirming(false)
   }
 
@@ -116,7 +97,7 @@ export function PomodoroView() {
 
     if (!Number.isFinite(totalMinutes) || totalMinutes <= 0) return null
 
-    return Math.min(Math.round(totalMinutes), maxCustomMinutes)
+    return Math.max(1, Math.min(Math.round(totalMinutes), maxCustomMinutes))
   }
 
   function applyCustomTime() {
@@ -128,15 +109,15 @@ export function PomodoroView() {
     setCustomMinutes(String(nextMinutes % 60))
   }
   function toggleTimer() {
-    const remaining = isComplete ? durationSeconds : timeLeft(session)
-    persist({ ...session, remaining, deadline: isRunning ? null : Date.now() + remaining * 1000 })
+    if (isComplete && session.phase === 'break') persist(toggle(prepare(readSession(), 'work', session.work)))
+    else persist(toggle(readSession()))
     setIsStopConfirming(false)
   }
   function requestStop() {
     if (hasStarted) setIsStopConfirming(true)
   }
   function confirmStop() {
-    persist({ duration: durationSeconds, remaining: durationSeconds, deadline: null })
+    persist(prepare(readSession(), session.phase, durationSeconds))
     setIsStopConfirming(false)
   }
 
@@ -148,10 +129,11 @@ export function PomodoroView() {
         <div>
           <p className="view-eyebrow">Focus</p>
           <h2 className="view-title">Pomodoro timer</h2>
-          <p className="view-description">Choose a focus block and keep the session visible while you work.</p>
+          <p className="view-description">{session.phase === 'break' ? 'Break' : 'Work'} · {label(session.task)}</p>
         </div>
       </div>
 
+      {volatileSession() && <p role="alert">Browser storage unavailable. New sessions will last only in this tab.</p>}
       <div className="pomodoro-shell card card--pad">
         <div className="pomodoro-ring" aria-label={`${formatTimer(remainingSeconds)} remaining`}>
           <svg className="pomodoro-ring__svg" viewBox="0 0 260 260" role="img" aria-hidden="true">
@@ -172,7 +154,7 @@ export function PomodoroView() {
               {isComplete
                 ? 'Session finished'
                 : isRunning
-                  ? 'Focus session active'
+                  ? (session.phase === 'break' ? 'Break active' : 'Focus session active')
                   : hasStarted
                     ? 'Paused'
                     : 'Ready to start'}
@@ -182,11 +164,12 @@ export function PomodoroView() {
 
         <div className="pomodoro-controls">
           <button className="button button--primary" onClick={toggleTimer} type="button">
-            {isComplete ? 'Restart' : isRunning ? 'Pause' : hasStarted ? 'Resume' : 'Start'}
+            {isComplete ? (session.phase === 'break' ? 'Start work' : 'Restart') : isRunning ? 'Pause' : hasStarted ? 'Resume' : 'Start'}
           </button>
           <button className="button button--danger" disabled={!hasStarted} onClick={requestStop} type="button">
             Stop session
           </button>
+          {session.task && !session.started && <button className="button" onClick={() => persist({ ...session, task: null })}>Unlink task</button>}
         </div>
 
         {isStopConfirming && (
@@ -252,7 +235,36 @@ export function PomodoroView() {
             Set time
           </button>
         </div>
+        <div className="inline-actions">
+          <label className="form-label">Break minutes
+            <input className="field pomodoro-custom__input" type="number" min={1} max={120} value={breakMinutes}
+              onChange={e => setBreakMinutes(e.target.value)} />
+          </label>
+          <button className="button" disabled={!Number.isInteger(+breakMinutes) || +breakMinutes < 1 || +breakMinutes > 120}
+            onClick={() => {
+              if (session.started && !window.confirm('End this session and start a break?')) return
+              persist(toggle(prepare(readSession(), 'break', +breakMinutes * 60)))
+              setIsStopConfirming(false)
+            }}>Start break</button>
+          {session.phase === 'break' && !session.started && !isComplete &&
+            <button className="button" onClick={() => selectPreset(session.work / 60)}>Back to work</button>}
+        </div>
       </div>
+      <section className="card card--pad focus-history" aria-label="Session history">
+        <h3 className="card-title">Session history</h3>
+        <p>{formatTimer(totals.seconds)} focused · {totals.completed} completed · {totals.interrupted} interrupted</p>
+        {totals.tasks.length > 0 && <details>
+          <summary>Time by task</summary>
+          {totals.tasks.map(({ task, seconds }) => <p key={task ? task.id + task.created : 'none'}>{label(task)} · {formatTimer(seconds)}</p>)}
+        </details>}
+        {session.history.slice(0, pageSize).map((entry, i) => <div className="focus-row" key={entry.ended + '-' + i}>
+          <time>{new Date(entry.ended).toLocaleString()}</time>
+          <span>{entry.phase === 'work' ? label(entry.task) : 'Break'}</span>
+          <span>{entry.outcome}</span>
+          <strong>{formatTimer(entry.seconds)}</strong>
+        </div>)}
+        {session.history.length > pageSize && <button className="button" onClick={() => setPageSize(pageSize + 20)}>Show older sessions</button>}
+      </section>
     </section>
   )
 }

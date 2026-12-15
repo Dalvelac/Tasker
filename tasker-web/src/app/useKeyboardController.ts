@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PaletteSubPage } from '../components/CommandPalette'
+import { runFocus } from '../features/focus/store'
+import { startTaskFocus } from './startTaskFocus'
 import { matchKeySequence, normalizeChord } from '../features/actions/keyEngine'
 import type { ActionId } from '../features/actions/registry'
 import type { TaskerConfig } from '../features/config/types'
@@ -15,6 +17,7 @@ import type { ActivePane } from './useWorkspacePanes'
 const priorityCycle: TaskPriority[] = ['low', 'normal', 'high', 'urgent']
 
 const taskScopedActions = new Set<ActionId>([
+  'task.focusSession',
   'task.complete',
   'task.editTitle',
   'task.openDetail',
@@ -189,6 +192,18 @@ export function useKeyboardController({
         case 'task.focusLast':
           if (fromPalette) window.setTimeout(() => moveTaskFocus('last', activePane), 0)
           else moveTaskFocus('last', activePane)
+          return
+        case 'task.focusSession':
+          if (actual) startTaskFocus(actual)
+          return
+        case 'focus.toggle':
+          runFocus('toggle')
+          return
+        case 'focus.break':
+          runFocus('break')
+          return
+        case 'focus.stop':
+          runFocus('stop')
           return
         case 'task.complete':
           if (hasSelection) await handleBulkAction('complete').catch(() => {})

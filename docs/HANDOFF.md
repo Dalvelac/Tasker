@@ -30,3 +30,8 @@ The full Chromium regression run passed 46/46.
 
 4c0123c completed layouts. Task details now support adding, reusing and removing tags with optional color on creation. Smart Views combine all required tag names, one or more sections (including Inbox), statuses, dates, priority, duration, note link and keyword. Alt+G cycles filters. Overrides work through the registry. The normal planner startup is unchanged. Explicit history statuses also load matching summaries, so a large archive costs more to open. No schema change. 93 unit/API checks, build, lint and targeted tag/filter browser workflow passed. Examined the filter editor capture. Next extend the existing Pomodoro timer and session storage.
 The full Chromium regression run passed 47/47. The follow-up deterministic overdue-date fix passed its focused test and lint.
+
+## Task-linked Pomodoro
+
+ea8d8c8 completed tags and filters. Shift+F or Focus starts work linked by task ID and creation timestamp. Existing tasker.focus.v1 sessions remain readable. Clock-based deadlines survive sleep, and completed sessions settle once when next observed. Interruptions count only elapsed work. Breaks and pauses do not add to work totals. History, task totals and timer preferences remain local to the browser. No titles are persisted. When storage fails, current-tab fallback shows a warning. A database export does not transfer timer history. Both focused browser tests, including reload, pause, break, interruption and aggregate checks, passed. Inspected full history screenshot. Next integrate optional Google Calendar read-only access.
+Verified 94 unit/API tests, 48 Chromium tests, lint and production build.

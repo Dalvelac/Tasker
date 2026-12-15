@@ -7,6 +7,10 @@ export type ActionId =
   | 'palette.open'
   | 'search.open'
   | 'shortcuts.help'
+  | 'task.focusSession'
+  | 'focus.toggle'
+  | 'focus.stop'
+  | 'focus.break'
   | 'smart.next'
   | 'layout.manage'
   | 'layout.next'
@@ -71,6 +75,26 @@ export type ActionDefinition = {
 
 export const actionRegistry: ActionDefinition[] = [
   // Global
+  {
+    id: 'task.focusSession', title: 'Focus on task', description: 'Start a linked Pomodoro session',
+    scope: 'task', category: 'Task', keywords: ['focus', 'timer', 'work'],
+    bindings: { default: 'Shift+F', vim: 'Shift+F', i3: 'Shift+F' },
+  },
+  {
+    id: 'focus.toggle', title: 'Start or pause timer', description: 'Toggle the current work or break timer',
+    scope: 'global', category: 'Global', keywords: ['focus', 'pomodoro', 'resume'],
+    bindings: { default: 'Alt+P', vim: 'Alt+P', i3: 'Alt+P' },
+  },
+  {
+    id: 'focus.stop', title: 'End timer', description: 'Stop the timer and save elapsed time',
+    scope: 'global', category: 'Global', keywords: ['focus', 'pomodoro', 'stop'],
+    bindings: { default: 'Alt+Shift+X', vim: 'Alt+Shift+X', i3: 'Alt+Shift+X' },
+  },
+  {
+    id: 'focus.break', title: 'Start break', description: 'Start a break using the last break duration',
+    scope: 'global', category: 'Global', keywords: ['focus', 'pomodoro', 'rest'],
+    bindings: { default: 'Alt+Shift+B', vim: 'Alt+Shift+B', i3: 'Alt+Shift+B' },
+  },
   {
     id: 'smart.next',
     title: 'Next saved filter',

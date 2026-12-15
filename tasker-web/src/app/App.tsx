@@ -266,7 +266,7 @@ export default function App() {
       selectedIds: bulk.getSelectedIds(pane),
       onToggleSelect: (id: number) => bulk.toggleSelectTask(id, pane),
     }
-    if (targetView === 'focus') return <PomodoroView />
+    if (targetView === 'focus') return <PomodoroView tasks={tasks} />
     if (targetView === 'shortcuts') {
       return (
         <ShortcutsView
