@@ -326,8 +326,7 @@ export default function App() {
         return (
           <StackedPlannerView
             {...common}
-            hasMoreCompleted={mutations.hasMoreCompleted}
-            loadingCompleted={mutations.loadingCompleted}
+            getCompletedHistoryState={mutations.getCompletedHistoryState}
             onLoadMoreCompleted={mutations.loadMoreCompleted}
           />
         )
@@ -373,7 +372,7 @@ export default function App() {
 
   const recurrence = typeof overlay === 'number' ? mutations.find(overlay) : null
   const sources = [
-    { name: 'Tasks', ...taskData },
+    { name: 'Tasks', ...taskData, refresh: mutations.refreshTaskCache },
     { name: 'Sections', ...sectionData },
     ...(needStats ? [{ name: 'Statistics', ...statsData }] : []),
     ...(needVault ? [{ name: 'Notes', ...noteData }] : []),

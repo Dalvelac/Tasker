@@ -495,3 +495,85 @@ test('Settings validates replace backup before confirmation, previews counts, an
   await dialog.waitFor({ state: 'hidden' })
   assert.equal((await api(page, 'tasks/' + keep.id)).title, 'Must survive bad replace')
 })
+
+test('Stacked Planner Show done renders dated & undated completed history, paginates cleanly, and filters by section', async (t) => {
+  const page = await visit(t, '#/planner')
+  // Seed 54 historical completed tasks (including undated + oldest 2020 task) across sections 1 and 2
+  const historicalTasks = []
+  for (let i = 1; i <= 52; i += 1) {
+    const day = String(((i - 1) % 28) + 1).padStart(2, '0')
+    const month = i <= 28 ? '02' : '01'
+    historicalTasks.push({
+      id: 7000 + i,
+      title: `Archived completion ${i}`,
+      status: 'done',
+      section_id: i % 2 === 0 ? 2 : 1,
+      date: `2021-${month}-${day}`,
+      completed_at: `2021-${month}-${day} 12:00:00`,
+    })
+  }
+  historicalTasks.push({
+    id: 7900,
+    title: 'Undated completed errand',
+    status: 'done',
+    section_id: 1,
+    date: null,
+    completed_at: '2022-05-01 09:00:00',
+  })
+  historicalTasks.push({
+    id: 7901,
+    title: 'Oldest 2020 completed task',
+    status: 'done',
+    section_id: 2,
+    date: '2020-01-30',
+    completed_at: '2020-01-30 12:00:00',
+  })
+
+  await api(page, 'data/import', 'POST', {
+    format: 'tasker-backup-v1',
+    mode: 'merge',
+    tables: { sections: [], tags: [], task_tags: [], tasks: historicalTasks },
+  })
+  await page.reload()
+
+  // Track status=done page requests
+  const doneRequests = []
+  page.on('request', (req) => {
+    if (req.url().includes('/api/tasks') && req.url().includes('status=done')) {
+      doneRequests.push(req.url())
+    }
+  })
+
+  // 1. Clicking Show done loads page 1 (50 tasks), renders Completed history including undated task, and shows Load older completed
+  const firstPage = page.waitForResponse((r) => r.url().includes('status=done'))
+  await page.getByRole('button', { name: 'Show done', exact: true }).click()
+  assert.equal(((await (await firstPage).json()).data).length, 50)
+  const historyCard = page.locator('.day-group').filter({ hasText: 'Completed history' })
+  await historyCard.getByText('Undated completed errand', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'Load older completed', exact: true }).waitFor()
+
+  // 2. Toggling Hide done -> Show done again must NOT issue an unnecessary duplicate page request
+  const requestCountBeforeToggle = doneRequests.length
+  await page.getByRole('button', { name: 'Hide done', exact: true }).click()
+  await page.getByRole('button', { name: 'Show done', exact: true }).click()
+  await historyCard.getByText('Undated completed errand', { exact: true }).waitFor()
+  assert.equal(doneRequests.length, requestCountBeforeToggle)
+
+  // 3. Clicking Load older completed appends page 2 (including 2020 task) with zero duplicates and hides the button
+  const secondPage = page.waitForResponse((r) => r.url().includes('status=done') && r.url().includes('offset=50'))
+  await page.getByRole('button', { name: 'Load older completed', exact: true }).click()
+  await secondPage
+  await historyCard.getByText('Oldest 2020 completed task', { exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Load older completed' }).count(), 0)
+  // Verify no duplicate cards rendered in Completed history
+  const renderedIds = await historyCard
+    .locator('[data-task-id]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('data-task-id')))
+  assert.equal(new Set(renderedIds).size, renderedIds.length)
+  assert.ok(renderedIds.length >= 54)
+
+  // 4. Section filter scopes Completed history cleanly
+  await page.locator('.view-header select').selectOption('2')
+  await historyCard.getByText('Oldest 2020 completed task', { exact: true }).waitFor()
+  assert.equal(await historyCard.getByText('Undated completed errand', { exact: true }).count(), 0)
+})

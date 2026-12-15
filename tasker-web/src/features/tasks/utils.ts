@@ -66,8 +66,7 @@ export function getTimelineTasks(tasks: Task[]) {
   )
 }
 
-export function groupPlannerTasks(tasks: Task[]) {
-  const today = todayKey()
+export function groupPlannerTasks(tasks: Task[], today = todayKey()) {
   const tomorrow = addDays(today, 1)
   const upcomingDays = [addDays(today, 2), addDays(today, 3)]
   const restOfWeekStart = addDays(today, 4)
@@ -103,6 +102,34 @@ export function groupPlannerTasks(tasks: Task[]) {
   ]
 
   return groups
+}
+
+function completionOrderKey(task: Task): string {
+  return task.completed_at ?? task.updated_at ?? (task.date ? `${task.date} 23:59:59` : '')
+}
+
+/**
+ * Return completed tasks outside the active Today..+6 planner window (including
+ * historical dated completions before today, undated completions, and far-future
+ * early completions), deduplicated and ordered reverse-chronologically to match
+ * the completed-history API page order.
+ */
+export function getHistoricalCompletedTasks(tasks: Task[], today = todayKey()): Task[] {
+  const nextWeekStart = addDays(today, 7)
+  const seen = new Set<number>()
+  const history: Task[] = []
+  for (const task of tasks) {
+    if (task.status !== 'done') continue
+    if (task.date && task.date >= today && task.date < nextWeekStart) continue
+    if (seen.has(task.id)) continue
+    seen.add(task.id)
+    history.push(task)
+  }
+  return history.sort((a, b) => {
+    const orderDiff = completionOrderKey(b).localeCompare(completionOrderKey(a))
+    if (orderDiff !== 0) return orderDiff
+    return b.id - a.id
+  })
 }
 
 const weekdayLabels: Record<string, string> = {

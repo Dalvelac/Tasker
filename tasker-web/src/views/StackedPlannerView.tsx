@@ -1,10 +1,19 @@
 import { useState } from 'react'
+import type { CompletedHistoryState } from '../app/useTaskMutations'
 import { EmptyState } from '../components/EmptyState'
 import { SectionPicker } from '../components/SectionPicker'
 import { TaskCard } from '../components/TaskCard'
 import type { Section } from '../features/sections/types'
 import type { Task, TaskInput } from '../features/tasks/types'
-import { groupPlannerTasks } from '../features/tasks/utils'
+import { getHistoricalCompletedTasks, groupPlannerTasks } from '../features/tasks/utils'
+
+const fallbackHistoryState: CompletedHistoryState = {
+  offset: 0,
+  hasMore: false,
+  loaded: false,
+  loading: false,
+  error: null,
+}
 
 type StackedPlannerViewProps = {
   sections: Section[]
@@ -14,9 +23,8 @@ type StackedPlannerViewProps = {
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
-  hasMoreCompleted?: boolean
-  loadingCompleted?: boolean
-  onLoadMoreCompleted?: () => Promise<void>
+  getCompletedHistoryState?: (sectionId: number | null) => CompletedHistoryState
+  onLoadMoreCompleted?: (sectionId: number | null) => Promise<void>
 }
 
 export function StackedPlannerView({
@@ -27,18 +35,34 @@ export function StackedPlannerView({
   onDeleteTask,
   onToggleTask,
   onUpdateTask,
-  hasMoreCompleted = false,
-  loadingCompleted = false,
+  getCompletedHistoryState,
   onLoadMoreCompleted,
 }: StackedPlannerViewProps) {
   const [sectionId, setSectionId] = useState<number | null>(null)
   const [showDone, setShowDone] = useState(false)
-  const filtered = tasks.filter((task) => {
+
+  const sectionFiltered = tasks.filter((task) => {
     if (sectionId !== null && (task.section_id ?? -1) !== sectionId) return false
+    return true
+  })
+
+  const activeWindowTasks = sectionFiltered.filter((task) => {
     if (!showDone && task.status === 'done') return false
     return Boolean(task.date)
   })
-  const groups = groupPlannerTasks(filtered)
+  const groups = groupPlannerTasks(activeWindowTasks)
+  const completedHistory = showDone ? getHistoricalCompletedTasks(sectionFiltered) : []
+  const historyState = getCompletedHistoryState ? getCompletedHistoryState(sectionId) : fallbackHistoryState
+
+  function handleSectionChange(nextSectionId: number | null) {
+    setSectionId(nextSectionId)
+    if (showDone && onLoadMoreCompleted && getCompletedHistoryState) {
+      const nextState = getCompletedHistoryState(nextSectionId)
+      if (!nextState.loaded && nextState.hasMore && !nextState.loading) {
+        void onLoadMoreCompleted(nextSectionId)
+      }
+    }
+  }
 
   return (
     <section className="view">
@@ -49,28 +73,28 @@ export function StackedPlannerView({
           <p className="view-description">Grouped by day, ordered by time and priority.</p>
         </div>
         <div className="inline-actions">
-          <SectionPicker filter sections={sections} value={sectionId} onChange={setSectionId} />
+          <SectionPicker filter sections={sections} value={sectionId} onChange={handleSectionChange} />
           <button
             className="button"
             onClick={() => {
               const next = !showDone
               setShowDone(next)
-              if (next && hasMoreCompleted && onLoadMoreCompleted) {
-                void onLoadMoreCompleted()
+              if (next && !historyState.loaded && historyState.hasMore && !historyState.loading && onLoadMoreCompleted) {
+                void onLoadMoreCompleted(sectionId)
               }
             }}
             type="button"
           >
             {showDone ? 'Hide done' : 'Show done'}
           </button>
-          {showDone && hasMoreCompleted && onLoadMoreCompleted && (
+          {showDone && historyState.hasMore && onLoadMoreCompleted && (
             <button
               className="button"
-              disabled={loadingCompleted}
-              onClick={() => void onLoadMoreCompleted()}
+              disabled={historyState.loading}
+              onClick={() => void onLoadMoreCompleted(sectionId)}
               type="button"
             >
-              {loadingCompleted ? 'Loading…' : 'Load older completed'}
+              {historyState.loading ? 'Loading…' : 'Load older completed'}
             </button>
           )}
         </div>
@@ -131,6 +155,55 @@ export function StackedPlannerView({
           )}
         </div>
       ))}
+
+      {showDone && (
+        <div className="card card--pad day-group" key="completed-history">
+          <div className="day-group__title">
+            <span>Completed history</span>
+            <span>{completedHistory.length} tasks</span>
+          </div>
+          {historyState.error && (
+            <p role="alert" className="form-error">
+              {historyState.error}{' '}
+              {onLoadMoreCompleted && (
+                <button
+                  className="button"
+                  type="button"
+                  onClick={() => void onLoadMoreCompleted(sectionId)}
+                >
+                  Retry
+                </button>
+              )}
+            </p>
+          )}
+          {completedHistory.length === 0 ? (
+            historyState.loading ? (
+              <p role="status">Loading older completed tasks…</p>
+            ) : (
+              <EmptyState
+                title="No older completed tasks"
+                detail="Completed tasks from earlier days or without a scheduled date appear here."
+              />
+            )
+          ) : (
+            <div className="task-list">
+              {completedHistory.map((task) => (
+                <TaskCard
+                  key={task.id}
+                  sections={sections}
+                  task={task}
+                  selected={selectedIds?.has(task.id)}
+                  onToggleSelect={onToggleSelect}
+                  onDelete={onDeleteTask}
+                  onToggle={onToggleTask}
+                  onUpdate={onUpdateTask}
+                />
+              ))}
+              {historyState.loading && <p role="status">Loading older completed tasks…</p>}
+            </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }

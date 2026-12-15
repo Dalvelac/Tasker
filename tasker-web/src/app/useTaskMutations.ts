@@ -50,6 +50,26 @@ type UseTaskMutationsOptions = {
   remember: (result: Mutation, label: string) => void
 }
 
+export type CompletedHistoryState = {
+  offset: number
+  hasMore: boolean
+  loaded: boolean
+  loading: boolean
+  error: string | null
+}
+
+const defaultCompletedHistoryState: CompletedHistoryState = {
+  offset: 0,
+  hasMore: true,
+  loaded: false,
+  loading: false,
+  error: null,
+}
+
+function completedScopeKey(sectionId: number | null | undefined): string {
+  return sectionId === null || sectionId === undefined ? 'all' : String(sectionId)
+}
+
 export function useTaskMutations({
   view,
   params,
@@ -66,9 +86,33 @@ export function useTaskMutations({
   const noteData = useResource(loadVaultNotes, needVault)
   const statsData = useResource(loadStatsOverview, needStats)
 
-  const [completedOffset, setCompletedOffset] = useState(0)
-  const [hasMoreCompleted, setHasMoreCompleted] = useState(true)
-  const [loadingCompleted, setLoadingCompleted] = useState(false)
+  const [completedPages, setCompletedPages] = useState<Record<string, CompletedHistoryState>>({})
+  const completedPagesRef = useRef<Record<string, CompletedHistoryState>>({})
+  const inFlightCompletedRef = useRef(new Set<string>())
+  const cacheGenerationRef = useRef(0)
+
+  const updateCompletedPages = useCallback(
+    (updater: (prev: Record<string, CompletedHistoryState>) => Record<string, CompletedHistoryState>) => {
+      setCompletedPages((prev) => {
+        const next = updater(prev)
+        completedPagesRef.current = next
+        return next
+      })
+    },
+    [],
+  )
+
+  const resetCompletedPagination = useCallback(() => {
+    cacheGenerationRef.current += 1
+    inFlightCompletedRef.current.clear()
+    completedPagesRef.current = {}
+    setCompletedPages({})
+  }, [])
+
+  const refreshTaskCache = useCallback(async () => {
+    resetCompletedPagination()
+    await taskData.refresh()
+  }, [resetCompletedPagination, taskData])
 
   const tasks = useMemo(() => taskData.value ?? [], [taskData.value])
   const notes = useMemo(() => noteData.value ?? [], [noteData.value])
@@ -162,11 +206,11 @@ export function useTaskMutations({
 
   const refreshPlanner = useCallback(async () => {
     await Promise.all([
-      taskData.refresh(),
+      refreshTaskCache(),
       sectionData.refresh(),
       ...(needStats ? [statsData.refresh()] : []),
     ])
-  }, [taskData, sectionData, statsData, needStats])
+  }, [refreshTaskCache, sectionData, statsData, needStats])
 
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshPlanner(), ...(needVault ? [noteData.refresh()] : [])])
@@ -176,28 +220,69 @@ export function useTaskMutations({
     await Promise.all([sectionData.refresh(), noteData.refresh()])
   }, [sectionData, noteData])
 
-  const loadMoreCompleted = useCallback(async () => {
-    if (loadingCompleted || !hasMoreCompleted) return
-    setLoadingCompleted(true)
-    try {
-      const page = await listTasks({
-        kind: 'planner',
-        summary: true,
-        status: 'done',
-        limit: COMPLETED_PAGE_SIZE,
-        offset: completedOffset,
-      })
-      mergeTasksIntoCache(page)
-      setCompletedOffset((prev) => prev + page.length)
-      if (page.length < COMPLETED_PAGE_SIZE) {
-        setHasMoreCompleted(false)
+  const getCompletedHistoryState = useCallback(
+    (sectionId: number | null = null): CompletedHistoryState => {
+      const key = completedScopeKey(sectionId)
+      return completedPages[key] ?? defaultCompletedHistoryState
+    },
+    [completedPages],
+  )
+
+  const loadMoreCompleted = useCallback(
+    async (sectionId: number | null = null) => {
+      const key = completedScopeKey(sectionId)
+      const current = completedPagesRef.current[key] ?? defaultCompletedHistoryState
+      if (!current.hasMore || inFlightCompletedRef.current.has(key)) return
+
+      const generation = cacheGenerationRef.current
+      inFlightCompletedRef.current.add(key)
+      updateCompletedPages((prev) => ({
+        ...prev,
+        [key]: { ...(prev[key] ?? defaultCompletedHistoryState), loading: true, error: null },
+      }))
+
+      try {
+        const page = await listTasks({
+          kind: 'planner',
+          summary: true,
+          status: 'done',
+          limit: COMPLETED_PAGE_SIZE,
+          offset: current.offset,
+          ...(sectionId !== null ? { sectionId } : {}),
+        })
+        if (cacheGenerationRef.current !== generation) return
+        mergeTasksIntoCache(page)
+        updateCompletedPages((prev) => {
+          const prevState = prev[key] ?? defaultCompletedHistoryState
+          return {
+            ...prev,
+            [key]: {
+              offset: prevState.offset + page.length,
+              hasMore: page.length >= COMPLETED_PAGE_SIZE,
+              loaded: true,
+              loading: false,
+              error: null,
+            },
+          }
+        })
+      } catch (cause) {
+        if (cacheGenerationRef.current !== generation) return
+        const message = cause instanceof Error ? cause.message : 'Could not load older completed tasks'
+        updateCompletedPages((prev) => ({
+          ...prev,
+          [key]: {
+            ...(prev[key] ?? defaultCompletedHistoryState),
+            loading: false,
+            error: message,
+          },
+        }))
+        setError(message)
+      } finally {
+        inFlightCompletedRef.current.delete(key)
       }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Could not load older completed tasks')
-    } finally {
-      setLoadingCompleted(false)
-    }
-  }, [loadingCompleted, hasMoreCompleted, completedOffset, mergeTasksIntoCache, setError])
+    },
+    [mergeTasksIntoCache, setError, updateCompletedPages],
+  )
 
   const refreshMutation = useCallback(
     async (id: number, record: Task | undefined, input?: TaskInput) => {
@@ -380,6 +465,7 @@ export function useTaskMutations({
     mergeTasksIntoCache,
     syncTasksByIds,
     removeTasksFromCache,
+    refreshTaskCache,
     refreshPlanner,
     refreshAll,
     createPlannerTask,
@@ -387,8 +473,7 @@ export function useTaskMutations({
     sectionActions,
     reorderFocusedTask,
     notebook,
+    getCompletedHistoryState,
     loadMoreCompleted,
-    hasMoreCompleted,
-    loadingCompleted,
   }
 }

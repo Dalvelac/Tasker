@@ -4,6 +4,8 @@ import { planner } from './support/plannerHarness.ts'
 import { loadFunction } from './support/functionHarness.ts'
 import { isActionable } from '../shared/planner.ts'
 import type { AppContext } from '../functions/_shared/db.ts'
+import type { Task } from '../src/features/tasks/types.ts'
+import { getHistoricalCompletedTasks, groupPlannerTasks } from '../src/features/tasks/utils.ts'
 const overview = loadFunction<{ onRequestGet: (context: AppContext) => Promise<Response> }>(
   'functions/api/stats/overview.ts',
 ).onRequestGet
@@ -92,4 +94,60 @@ test('search matches full Markdown, returns a short matching excerpt and reserve
     assert.equal(item.create_key, undefined)
     assert.equal(item.change_token, undefined)
   }
+})
+
+test('getHistoricalCompletedTasks includes past dated and undated completions in reverse chronological order without duplicates', () => {
+  const today = '2026-06-15'
+  const mk = (overrides: Partial<Task>): Task =>
+    ({
+      id: 1,
+      title: 'Task',
+      notes: null,
+      source_path: null,
+      section_id: 1,
+      date: null,
+      due_date: null,
+      start_time: null,
+      end_time: null,
+      duration_minutes: null,
+      priority: 'normal',
+      status: 'done',
+      type: 'task',
+      is_all_day: 0,
+      day_period: null,
+      recurrence_rule: null,
+      recurrence_type: null,
+      recurrence_interval: null,
+      recurrence_days: null,
+      recurrence_until: null,
+      parent_task_id: null,
+      created_at: '2020-01-01 00:00:00',
+      updated_at: '2020-01-01 00:00:00',
+      completed_at: null,
+      kind: 'task',
+      linked_note_id: null,
+      revision: 0,
+      sort_order: 0,
+      section_name: null,
+      section_color: null,
+      ...overrides,
+    }) as Task
+
+  const tasks: Task[] = [
+    mk({ id: 1, title: 'Done today (in active group)', date: today, completed_at: '2026-06-15 10:00:00' }),
+    mk({ id: 2, title: 'Done in 2020', date: '2020-01-30', completed_at: '2020-01-30 12:00:00' }),
+    mk({ id: 3, title: 'Done undated', date: null, completed_at: '2026-05-01 09:00:00' }),
+    mk({ id: 3, title: 'Done undated', date: null, completed_at: '2026-05-01 09:00:00' }), // duplicate id
+    mk({ id: 4, title: 'Pending old', date: '2020-01-01', status: 'pending' }),
+    mk({ id: 5, title: 'Done yesterday', date: '2026-06-14', completed_at: '2026-06-14 18:00:00' }),
+  ]
+
+  const groups = groupPlannerTasks(tasks, today)
+  assert.deepEqual(groups[0].items.map((t) => t.id), [1])
+
+  const history = getHistoricalCompletedTasks(tasks, today)
+  assert.deepEqual(
+    history.map((t) => t.id),
+    [5, 3, 2],
+  )
 })
