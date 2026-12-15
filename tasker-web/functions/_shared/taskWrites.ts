@@ -95,6 +95,27 @@ export async function insertTask(context: AppContext, input: Input) {
   } catch (cause) {
     const record = await replay();
     if (record) return json({ id: record.id, undoToken: key });
+    const message = cause instanceof Error ? cause.message : String(cause);
+    if (input.create_only === true && row.section_id && row.source_path_key && message.includes('UNIQUE constraint')) {
+      const existing = await db
+        .prepare(
+          `SELECT id, title, source_path, revision, kind FROM tasks
+           WHERE deleted = 0 AND section_id = ? AND source_path_key = ?
+           ORDER BY id ASC LIMIT 1`,
+        )
+        .bind(row.section_id, row.source_path_key)
+        .first<{ id: number; title: string; source_path: string | null; revision: number; kind: string }>();
+      if (existing) {
+        return Response.json(
+          {
+            error: `Another record already uses this path (${existing.source_path ?? row.source_path ?? ''})`,
+            code: 'PATH_CONFLICT',
+            conflict: existing,
+          },
+          { status: 409 },
+        );
+      }
+    }
     return writeFailure(cause);
   }
 }

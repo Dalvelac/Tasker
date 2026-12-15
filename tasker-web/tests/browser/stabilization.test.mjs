@@ -182,26 +182,69 @@ test('vault import detects case-colliding filenames before writing and Keep both
   const vault = await api(page, 'sections', 'POST', { name: 'Two file test', is_vault: true })
   await page.goto('/#/obsidian?vault=' + vault.id)
   await page.reload()
-  await page.locator('input[aria-label="Add files"]').setInputFiles([
+  const drop = page.locator('input[aria-label="Add files"]')
+  await drop.waitFor({ state: 'attached' })
+  await page.waitForLoadState('networkidle')
+  await drop.setInputFiles([
     { name: 'Memo.md', mimeType: 'text/markdown', buffer: Buffer.from('First file') },
     { name: 'memo.md', mimeType: 'text/markdown', buffer: Buffer.from('Second file') },
   ])
   const output = page.locator('.obsidian-vault__toolbar .obsidian-dropzone__message')
   await output.waitFor()
-  await page.waitForLoadState('networkidle')
   const beforeMessage = await output.textContent()
   assert.match(beforeMessage ?? '', /filename collision/i)
   assert.ok(!(beforeMessage ?? '').includes('Saved 2 notes'))
 
-  // Choosing Keep both saves both distinct files and reports accurately
+  // Choosing Keep both saves both distinct files and reports accurately once vault refresh finishes
   await page.locator('.obsidian-vault__toolbar').getByRole('button', { name: 'Keep both' }).click()
   await until(
     () => api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id),
     (rows) => rows.length === 2,
   )
+  await until(
+    async () => (await output.textContent()) ?? '',
+    (text) => /Saved 2 notes \(1 renamed to keep both\)/.test(text),
+  )
   const result = await api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id)
   assert.deepEqual(new Set(result.map((n) => n.notes)), new Set(['First file', 'Second file']))
-  assert.match((await output.textContent()) ?? '', /Saved 2 notes \(1 renamed to keep both\)/)
+})
+
+test('stale tab vault import never overwrites concurrent same-path note and offers refreshed Keep both / Skip / Replace', async (t) => {
+  const page = await visit(t, '#/obsidian')
+  const vault = await api(page, 'sections', 'POST', { name: 'Stale tab vault', is_vault: true })
+  await page.goto('/#/obsidian?vault=' + vault.id)
+  await page.reload()
+  const drop = page.locator('input[aria-label="Add files"]')
+  await drop.waitFor({ state: 'attached' })
+  await page.waitForLoadState('networkidle')
+
+  // Another client creates Memo.md after Tab A already loaded the empty vault
+  const existing = await api(page, 'tasks', 'POST', {
+    section_id: vault.id,
+    title: 'Memo',
+    kind: 'note',
+    source_path: 'Memo.md',
+    notes: 'Saved in tab B',
+  })
+
+  // Stale tab imports case-colliding memo.md -> HTTP 409 protects Tab B's note and opens resolution choices
+  await drop.setInputFiles([
+    { name: 'memo.md', mimeType: 'text/markdown', buffer: Buffer.from('New file in tab A') },
+  ])
+  const toolbar = page.locator('.obsidian-vault__toolbar')
+  const keepBothBtn = toolbar.getByRole('button', { name: 'Keep both' })
+  await keepBothBtn.waitFor()
+  assert.equal((await api(page, 'tasks/' + existing.id)).notes, 'Saved in tab B')
+
+  // Choosing Keep both preserves Tab B's body and saves Tab A's note under a distinct filename
+  await keepBothBtn.click()
+  await until(
+    () => api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id),
+    (rows) => rows.length === 2,
+  )
+  const notes = await api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id)
+  assert.deepEqual(new Set(notes.map((n) => n.notes)), new Set(['Saved in tab B', 'New file in tab A']))
+  assert.equal((await api(page, 'tasks/' + existing.id)).notes, 'Saved in tab B')
 })
 
 test('dashboard widget order follows saved configuration and Settings reorder controls work', async (t) => {

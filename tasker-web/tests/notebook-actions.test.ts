@@ -206,6 +206,106 @@ test('detects case-colliding paths before writing and supports keep-both, skip, 
   ])
 })
 
+test('stale client import enforces create_only, refreshes 409 server collisions, and requires explicit Replace with If-Match', async () => {
+  // Simulate Tab B creating Memo.md and Unicode Café.md after Tab A loaded an empty vault.
+  const serverNotes: Task[] = [
+    {
+      id: 41,
+      section_id: 3,
+      revision: 2,
+      title: 'Memo',
+      notes: 'Saved in tab B',
+      source_path: 'Memo.md',
+      kind: 'note',
+    } as Task,
+    {
+      id: 42,
+      section_id: 3,
+      revision: 5,
+      title: 'Café',
+      notes: 'Unicode note in tab B',
+      source_path: 'Café.md',
+      kind: 'note',
+    } as Task,
+  ]
+
+  const harness = createHarness([], [{ id: 3, name: 'Concurrent Vault' } as Section])
+  const createPayloads: TaskInput[] = []
+  harness.api.listSectionNotes = async () => serverNotes.map((n) => ({ ...n }))
+  harness.api.createTask = async (input) => {
+    createPayloads.push(input)
+    assert.equal(input.create_only, true, 'All new-file imports must enforce create_only: true')
+    assert.equal(input.kind, 'note')
+    const norm = (input.source_path ?? '').normalize('NFC').toLowerCase()
+    const clash = serverNotes.find((n) => (n.source_path ?? '').normalize('NFC').toLowerCase() === norm)
+    if (clash) {
+      const err = new Error(`POST /api/tasks (409): Another record already uses this path (${clash.source_path})`) as Error & {
+        status?: number
+        body?: Record<string, unknown>
+      }
+      err.status = 409
+      err.body = {
+        code: 'PATH_CONFLICT',
+        conflict: { id: clash.id, source_path: clash.source_path, revision: clash.revision, kind: 'note' },
+      }
+      throw err
+    }
+    const created = {
+      id: 100 + createPayloads.length,
+      revision: 0,
+      section_id: input.section_id ?? 3,
+      title: input.title ?? 'Untitled',
+      notes: input.notes ?? null,
+      source_path: input.source_path ?? null,
+      kind: 'note',
+    } as Task
+    serverNotes.push(created)
+    return created
+  }
+
+  // Batch has 1 brand-new file + 2 stale collisions (case & Unicode NFD vs NFC).
+  const progress = { completed: [] as number[] }
+  await assert.rejects(
+    harness.actions.importNotesIntoSection(3, {
+      sectionName: 'Concurrent Vault',
+      progress,
+      notes: [
+        { title: 'Fresh', path: 'Fresh.md', content: 'Brand new note' },
+        { title: 'memo', path: 'memo.md', content: 'Tab A memo' },
+        { title: 'Cafe', path: 'Cafe\u0301.md', content: 'Tab A unicode' },
+      ],
+    }),
+    (err: unknown) =>
+      err instanceof ImportConflictError &&
+      err.collisions.length === 2 &&
+      err.collisions.some((c) => c.existingId === 41 && c.existingRevision === 2) &&
+      err.collisions.some((c) => c.existingId === 42 && c.existingRevision === 5),
+  )
+
+  // File 0 succeeded and was checkpointed; neither server note was overwritten.
+  assert.deepEqual(progress.completed, [0])
+  assert.equal(harness.updatedTasks.length, 0)
+  assert.equal(serverNotes.find((n) => n.id === 41)?.notes, 'Saved in tab B')
+  assert.equal(serverNotes.find((n) => n.id === 42)?.notes, 'Unicode note in tab B')
+
+  // Resolving with explicit Replace resumes from checkpoint and sends fresh expectedRevision (If-Match).
+  await harness.actions.importNotesIntoSection(3, {
+    sectionName: 'Concurrent Vault',
+    progress,
+    conflictPolicy: 'replace',
+    notes: [
+      { title: 'Fresh', path: 'Fresh.md', content: 'Brand new note' },
+      { title: 'memo', path: 'memo.md', content: 'Tab A memo' },
+      { title: 'Cafe', path: 'Cafe\u0301.md', content: 'Tab A unicode' },
+    ],
+  })
+  assert.deepEqual(progress.completed, [0, 1, 2])
+  assert.deepEqual(harness.updatedTasks, [
+    [41, { title: 'memo', notes: 'Tab A memo', source_path: 'memo.md', expectedRevision: 2 }],
+    [42, { title: 'Cafe', notes: 'Tab A unicode', source_path: 'Cafe\u0301.md', expectedRevision: 5 }],
+  ])
+})
+
 test('reports a useful fallback error and refreshes after a failed action', async () => {
   const harness = createHarness()
   harness.api.createSection = async () => {

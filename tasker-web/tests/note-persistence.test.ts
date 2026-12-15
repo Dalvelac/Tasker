@@ -163,3 +163,47 @@ test('renaming concurrently to the same path returns a conflict without overwrit
   assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409])
   assert.deepEqual(h.rows().map((row) => row.notes), ['body A', 'body B'])
 })
+
+test('create_only note imports return HTTP 409 with conflict metadata on case and Unicode collisions without overwriting', async (t) => {
+  const h = setup(t)
+  const env = { DB: sqliteBinding(h.db) }
+  const firstRes = await onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Café',
+        source_path: 'Café.md',
+        section_id: 1,
+        kind: 'note',
+        create_only: true,
+        notes: 'Saved in tab B',
+      }),
+    }),
+  })
+  assert.equal(firstRes.status, 201)
+  const firstId = (await firstRes.json()).data.id
+
+  // Stale tab imports NFD-normalized / case-colliding path with create_only: true
+  const collideRes = await onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'cafe',
+        source_path: 'cafe\u0301.md',
+        section_id: 1,
+        kind: 'note',
+        create_only: true,
+        notes: 'New file in tab A',
+      }),
+    }),
+  })
+  assert.equal(collideRes.status, 409)
+  const body = await collideRes.json()
+  assert.equal(body.code, 'PATH_CONFLICT')
+  assert.equal(body.conflict?.id, firstId)
+  assert.equal(body.conflict?.source_path, 'Café.md')
+  assert.equal(body.conflict?.revision, 0)
+  assert.equal(h.db.prepare('SELECT notes FROM tasks WHERE id = ?').get(firstId)?.notes, 'Saved in tab B')
+})

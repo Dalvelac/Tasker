@@ -2,6 +2,18 @@ type ApiEnvelope<T> = {
   data: T
 }
 
+export class ApiError extends Error {
+  status: number
+  body: Record<string, unknown>
+
+  constructor(message: string, status: number, body: Record<string, unknown> = {}) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.body = body
+  }
+}
+
 async function readJson<T>(response: Response, path: string) {
   const text = await response.text()
 
@@ -33,9 +45,14 @@ export async function apiRequest<T>(path: string, init?: RequestInit) {
   })
 
   if (!response.ok) {
-    const body = await readJson<{ error?: string }>(response, path).catch(() => ({} as { error?: string }))
-    const detail = body.error || 'The API could not complete the request. Check that the backend is running.'
-    throw new Error(`${init?.method ?? 'GET'} ${path} (${response.status}): ${detail}`)
+    const body = await readJson<Record<string, unknown>>(response, path).catch(
+      () => ({}) as Record<string, unknown>,
+    )
+    const detail =
+      typeof body.error === 'string' && body.error
+        ? body.error
+        : 'The API could not complete the request. Check that the backend is running.'
+    throw new ApiError(`${init?.method ?? 'GET'} ${path} (${response.status}): ${detail}`, response.status, body)
   }
 
   const body = await readJson<ApiEnvelope<T>>(response, path)

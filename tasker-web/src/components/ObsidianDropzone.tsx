@@ -7,6 +7,7 @@ import {
   type ImportProgress,
   type ObsidianImport,
 } from '../features/import/obsidian'
+import { ImportConflictError } from '../features/notebooks/actionCore'
 
 type ObsidianDropzoneProps = {
   title?: string
@@ -94,6 +95,18 @@ export function ObsidianDropzone({
       try {
         nextMessage = await onImport(parsed)
       } catch (cause) {
+        if (cause instanceof ImportConflictError) {
+          persistProgress(key, progress)
+          setPendingConflict({
+            files,
+            parsed,
+            key,
+            progress,
+            collisions: cause.collisions,
+          })
+          setMessage(cause.message)
+          return
+        }
         const doneSet = new Set([...progress.completed, ...(progress.skipped ?? [])])
         const pending = parsed.notes
           .filter((_, index) => !doneSet.has(index))
@@ -267,6 +280,7 @@ export function ObsidianDropzone({
             onClick={() => {
               clearCheckpoint(pendingConflict.key)
               setPendingConflict(null)
+              setRetryFiles([])
               setMessage('Import cancelled.')
             }}
           >

@@ -15,6 +15,13 @@ export type ImportCollision = {
   indices: number[]
   existingId?: number
   existingPath?: string
+  existingRevision?: number
+}
+
+export type ImportKnownExisting = {
+  id: number
+  revision?: number
+  source_path: string
 }
 
 export type ImportProgress = {
@@ -24,6 +31,7 @@ export type ImportProgress = {
   skipped?: number[]
   unresolved?: number[]
   resolvedPaths?: Record<number, string>
+  knownExisting?: Record<string, ImportKnownExisting>
   conflictPolicy?: ImportConflictPolicy
   requestKey?: string
 }

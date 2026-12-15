@@ -1,4 +1,4 @@
-// Locale-independent Unicode case conversion must match in browsers and Workers.
+// Locale-independent Unicode NFC normalization + case folding must match in browsers and Workers.
 export function notePathKey(path: string): string {
-  return path.trim().toLowerCase();
+  return path.trim().normalize('NFC').toLowerCase();
 }
