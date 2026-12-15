@@ -11,3 +11,7 @@ Current work covers refinement and regression fixes. Next deliver the Inbox tria
 ## Data safety
 
 SQLite staging now takes a consistent snapshot of the source and rejects unsupported future or custom schemas. JSON exports preserve validated import mappings for repeat merges on restore. Vault replacement consent expires when a client resumes an import or a collision changes. Existing decomposed filenames participate in conflict detection. Completion pages use a timestamp and ID cursor with legacy offset support. Inbox uses IS NULL. Bulk actions cancel if the selection includes hidden items. Verified 86 unit/API checks and the three targeted planner browser regressions locally.
+
+## Refinement complete
+
+6e731d7 fixes the data issues above. The follow-up refinement commit includes the existing onboarding, self-hosting and seed work, plus mobile and keyboard fixes, isolated browser fixtures and seven inspected captures. On this checkout all eight extra regressions, 86 unit/API tests, 42 browser tests, lint and build passed. Docker execution remains unverified. Next implement Inbox triage using the registry and revision-checked mutations.

@@ -18,6 +18,8 @@
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:migrate:remote": "node scripts/db-migrate.mjs --remote",
     "db:seed": "node scripts/db-seed.mjs",
+    "db:seed:sql": "node scripts/db-seed.mjs --hide-defaults --sql-out demo-seed.sql",
+    "demo:capture": "node scripts/demo-capture.mjs",
     "db:backup": "node scripts/db-backup.mjs",
     "db:restore": "node scripts/db-restore.mjs"
   }

@@ -1,5 +1,4 @@
 import { effectiveStatus } from '../../shared/planner'
-import { todayKey } from '../lib/dates'
 import { viewUrl, followLink } from '../app/routes'
 import { useEffect, useMemo, useState } from 'react'
 import { EmptyState } from '../components/EmptyState'
@@ -9,7 +8,7 @@ import type { Section } from '../features/sections/types'
 import { listTasks } from '../features/tasks/api'
 import type { Task, TaskInput, TaskPriority, TaskStatus } from '../features/tasks/types'
 import { sortTasks } from '../features/tasks/utils'
-import { addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey } from '../lib/dates'
+import { addDays, addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey, todayKey } from '../lib/dates'
 
 type CalendarViewProps = {
   selectedDate: string | null
@@ -20,6 +19,7 @@ type CalendarViewProps = {
   onCreateTask: (input: TaskInput) => Promise<void>
 }
 
+const daySteps = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7], ['ArrowDown', 7]])
 const statuses: Array<'all' | TaskStatus> = ['all', 'pending', 'in_progress', 'done', 'cancelled', 'postponed']
 const priorities: Array<'all' | TaskPriority> = ['all', 'low', 'normal', 'high', 'urgent']
 
@@ -133,7 +133,7 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
             ))}
           </div>
           <div className="calendar-grid">
-            {calendarDays.map((day, index) => {
+            {calendarDays.map((day) => {
               const dayTasks = sortTasks(visibleTasks.filter((task) => task.date === day.key))
 
               return (
@@ -146,25 +146,15 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
                   key={day.key}
                   onClick={() => onSelect(day.key, day.key.slice(0, 7))}
                   onKeyDown={(event) => {
-                    const delta =
-                      event.key === 'ArrowRight'
-                        ? 1
-                        : event.key === 'ArrowLeft'
-                          ? -1
-                          : event.key === 'ArrowDown'
-                            ? 7
-                            : event.key === 'ArrowUp'
-                              ? -7
-                              : 0
+                    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return
+                    const delta = daySteps.get(event.key)
                     if (!delta) return
-                    const targetIndex = index + delta
-                    if (targetIndex < 0 || targetIndex >= calendarDays.length) return
                     event.preventDefault()
-                    const nextDay = calendarDays[targetIndex]
+                    const nextDay = addDays(day.key, delta)
                     const grid = event.currentTarget.parentElement
-                    const nextButton = grid?.children.item(targetIndex) as HTMLElement | null
-                    nextButton?.focus()
-                    onSelect(nextDay.key, nextDay.key.slice(0, 7))
+                    // The router commits synchronously. Crossing a month boundary can replace all 42 buttons.
+                    onSelect(nextDay, nextDay.slice(0, 7))
+                    grid?.querySelector<HTMLButtonElement>(`[aria-label="${nextDay}"][aria-pressed="true"]`)?.focus()
                   }}
                   type="button"
                 >

@@ -93,10 +93,10 @@ export function StatusBar({
           today {todayDone}/{todayTotal}
         </span>
         <button type="button" className="statusbar__btn" onClick={onOpenPalette}>
-          <kbd>{paletteShortcut ?? 'Ctrl+K'}</kbd> Palette
+          {paletteShortcut && <kbd>{paletteShortcut}</kbd>} Palette
         </button>
         <button type="button" className="statusbar__btn" onClick={onOpenHelp}>
-          <kbd>{helpShortcut ?? '?'}</kbd> Keys
+          {helpShortcut && <kbd>{helpShortcut}</kbd>} Keys
         </button>
       </div>
     </footer>

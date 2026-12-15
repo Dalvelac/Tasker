@@ -35,6 +35,8 @@ Useful root commands:
 
 ## Core keyboard highlights
 
+- `S` files the focused task or selection. `Alt+S` toggles the sidebar. Use arrow keys to move between calendar days and `?` to switch keyboard profiles.
+
 - `Ctrl+K` (`Alt+D` in i3 profile) — Universal Command Palette (`>` commands, `#` sections, `/` tasks & notes, `+` natural-language capture)
 - `c` — Quick add with offline natural-language parsing (`Study networking tomorrow 14:00 45m #universidad !high`)
 - `j` / `k`, `g g` / `Shift+G` — Focus navigation across tasks; `e` inline rename; `Space` complete; `x` bulk select
@@ -44,30 +46,15 @@ Useful root commands:
 
 ## Application preview
 
-### Main dashboard
-<img width="1916" height="1077" alt="image" src="https://github.com/user-attachments/assets/78c35de3-ff19-4f8e-9499-0b28eb7e2c0c" />
+![Tasker showing Today beside a Markdown vault](docs/assets/split-vault-dark.png)
 
-### Quick add task
-<img width="583" height="370" alt="image" src="https://github.com/user-attachments/assets/a1ae4b30-3029-4c8a-9f80-8d3912dfd326" />
+[Today in dark mode](docs/assets/today-dark.png) · [Light mode](docs/assets/today-light.png) · [Dashboard](docs/assets/dashboard-dark.png) · [Command palette](docs/assets/palette-dark.png) · [Keyboard help](docs/assets/shortcuts-dark.png) · [Mobile](docs/assets/mobile-today-dark.png)
 
-### Editable shortcuts
-<img width="1293" height="992" alt="image" src="https://github.com/user-attachments/assets/b3cc4104-dcba-4dce-8c24-bc8b7e2d6409" />
+To reproduce the screenshots, install Chromium with `cd tasker-web && npx playwright install chromium`, return to the repository root and run `npm run build && npm run demo:capture`. The capture script seeds a temporary database and removes it on exit.
 
-## .MD Notes Imports 
-<img width="1294" height="892" alt="image" src="https://github.com/user-attachments/assets/fc02d6a5-c817-4a7e-a3f6-284de390ee3d" />
-
----
 ## Live preview
 
-A live preview of Tasker is available at:
-
-**[Explore Tasker](https://danielalves.xyz/tasker)**
-
-Explore the application's interface, productivity dashboard, task management capabilities, and planning workflows directly from your browser without setting up a local deployment.
-
-The live preview provides an overview of the application's functionality and user experience. For private, persistent use, follow the self-hosting and deployment instructions below.
-
----
+[Try Tasker in your browser](https://danielalves.xyz/tasker). The public demo is shared and requires no sign-in. Use sample information only. For personal tasks and notes, use a private installation.
 
 ## Table of contents
 
@@ -679,7 +666,11 @@ This starts both the local Cloudflare Pages Functions API (`http://127.0.0.1:878
 docker compose up --build
 ```
 
-Runs a containerized build with a persistent `tasker_data:/data` volume for local D1 state and `.dockerignore` exclusions for local databases, secrets, `.wrangler`, and build artifacts.
+Copy [.env.example](.env.example) to `.env` for optional Compose settings. Set `TASKER_PORT` to change the published port. To populate an empty volume, set `TASKER_SEED_DEMO=1`. The health check calls `/api/sections`. Use `docker compose ps` to inspect startup and `docker compose logs tasker` for errors. Stop with `docker compose down` and keep the volume for the next start.
+
+For local development use `npm run dev -- --port 5174 --api-port 8789` to avoid busy ports. The development script reads shell variables separately from Compose.
+
+Compose runs a containerized build with a persistent `tasker_data:/data` volume for local D1 state and `.dockerignore` exclusions for local databases, secrets, `.wrangler`, and build artifacts.
 
 By default, `docker-compose.yml` binds strictly to localhost (`127.0.0.1:8788:8788`) so local deployments remain private without requiring external authentication services. Open `http://127.0.0.1:8788` on the host machine.
 

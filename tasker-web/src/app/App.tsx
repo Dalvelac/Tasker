@@ -4,6 +4,7 @@ import { AppShell } from '../components/AppShell'
 import { BulkActionBar } from '../components/BulkActionBar'
 import { CommandPalette, type PaletteSubPage } from '../components/CommandPalette'
 import { QuickAddModal } from '../components/QuickAddModal'
+import { QuickstartStrip } from '../components/QuickstartStrip'
 import { RecurrenceModal } from '../components/RecurrenceModal'
 import { SearchModal } from '../components/SearchModal'
 import { ShortcutsOverlay } from '../components/ShortcutsOverlay'
@@ -57,6 +58,13 @@ export default function App() {
   const [paletteInitialSubPage, setPaletteInitialSubPage] = useState<PaletteSubPage>(null)
   const [showCompleted, setShowCompleted] = useState(true)
   const [listening, setListening] = useState<ActionId | null>(null)
+  const [quickstartDismissed, setQuickstartDismissed] = useState(() => {
+    try {
+      return localStorage.getItem('tasker.quickstart.dismissed.v1') === '1'
+    } catch {
+      return false
+    }
+  })
   const [, tick] = useState(0)
 
   const today = todayKey()
@@ -395,6 +403,20 @@ export default function App() {
   const secondaryParams = new URLSearchParams(config.workspace.secondaryParams)
   const vimMode = keyboard.isInsertFocus ? 'INSERT' : bulk.selectedIds.size > 0 ? 'VISUAL' : 'NORMAL'
   const activeTargetTask = paletteTargetId ? (mutations.find(paletteTargetId) ?? null) : null
+  const showQuickstart =
+    !quickstartDismissed &&
+    Boolean(taskData.value) &&
+    !taskData.error &&
+    tasks.length === 0 &&
+    (view === 'dashboard' || view === 'today' || view === 'inbox')
+  const dismissQuickstart = () => {
+    setQuickstartDismissed(true)
+    try {
+      localStorage.setItem('tasker.quickstart.dismissed.v1', '1')
+    } catch {
+      /* Dismissal lasts for this session only. */
+    }
+  }
 
   return (
     <AppShell
@@ -432,13 +454,13 @@ export default function App() {
     >
       <div className="hotkey-status">
         <button className="button" type="button" onClick={() => openPalette()}>
-          Command Palette <kbd aria-hidden="true">{bindings['palette.open'] ?? 'Ctrl+K'}</kbd>
+          Command Palette {bindings['palette.open'] && <kbd aria-hidden="true">{bindings['palette.open']}</kbd>}
         </button>
         <button
           className={`button ${config.workspace.splitEnabled ? 'button--primary' : ''}`}
           type="button"
           onClick={() => void keyboard.executeAction('pane.toggleSplit')}
-          title={`Toggle split-pane tiling workspace (${bindings['pane.toggleSplit'] ?? 'Alt+V'})`}
+          title={bindings['pane.toggleSplit'] ? `Toggle split-pane tiling workspace (${bindings['pane.toggleSplit']})` : 'Toggle split-pane tiling workspace'}
         >
           {config.workspace.splitEnabled ? 'Single pane' : 'Split pane'}
           {bindings['pane.toggleSplit'] && <kbd aria-hidden="true">{bindings['pane.toggleSplit']}</kbd>}
@@ -447,7 +469,7 @@ export default function App() {
           className="button"
           type="button"
           onClick={() => setOverlay('search')}
-          title={`Search tasks and notes (${bindings['search.open'] ?? '/'})`}
+          title={bindings['search.open'] ? `Search tasks and notes (${bindings['search.open']})` : 'Search tasks and notes'}
         >
           Search
           {bindings['search.open'] && <kbd aria-hidden="true">{bindings['search.open']}</kbd>}
@@ -456,7 +478,7 @@ export default function App() {
           className="button button--primary"
           type="button"
           onClick={() => setOverlay('add')}
-          title={`Quick add task (${bindings['task.quickAdd'] ?? 'C'})`}
+          title={bindings['task.quickAdd'] ? `Quick add task (${bindings['task.quickAdd']})` : 'Quick add task'}
         >
           Quick add
           {bindings['task.quickAdd'] && <kbd aria-hidden="true">{bindings['task.quickAdd']}</kbd>}
@@ -490,6 +512,17 @@ export default function App() {
               </button>
             </p>
           ),
+      )}
+
+      {showQuickstart && (
+        <QuickstartStrip
+          quickAddKey={bindings['task.quickAdd']}
+          paletteKey={bindings['palette.open']}
+          splitKey={bindings['pane.toggleSplit']}
+          helpKey={bindings['shortcuts.help']}
+          onQuickAdd={() => setOverlay('add')}
+          onDismiss={dismissQuickstart}
+        />
       )}
 
       <SplitWorkspace

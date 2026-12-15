@@ -27,7 +27,7 @@ export function ShortcutsOverlay({
 }: ShortcutsOverlayProps) {
   return (
     <Dialog label="Keyboard shortcuts" onClose={onClose} wide>
-      <div className="modal-header">
+      <div className="modal-header shortcut-help__header">
         <div>
           <h2 className="modal-title">Shortcuts</h2>
           <p className="field-hint" style={{ margin: '4px 0 0' }}>
@@ -75,6 +75,10 @@ export function ShortcutsOverlay({
           if (!items.length) return null
           return <ShortcutGroup key={category} title={category} items={items} />
         })}
+        <ShortcutGroup
+          title="Calendar · focus a day"
+          items={[['← / →', 'Previous / next day'], ['↑ / ↓', 'Previous / next week']]}
+        />
         <ShortcutGroup
           title="Quick views (1–0)"
           items={navigationShortcuts.map(({ item, key }) => [key, item.label])}

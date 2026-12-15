@@ -5,7 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before } from 'node:test'
+import { after, before, beforeEach } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -13,7 +13,7 @@ import { chromium } from 'playwright'
 
 const cwd = fileURLToPath(new URL('../../', import.meta.url))
 const cli = join(cwd, 'node_modules/wrangler/bin/wrangler.js')
-let directory, server, browser, baseURL
+let directory, server, browser, baseURL, initialWorkspace
 async function freePort() {
   const socket = createServer()
   socket.listen(0, '127.0.0.1')
@@ -71,7 +71,17 @@ before(async () => {
       break
     await delay(100)
   }
+  initialWorkspace = (await (await fetch(baseURL + '/api/data/export')).json()).data
   browser = await chromium.launch()
+})
+// The server and browser are shared, but every test owns a fresh workspace.
+beforeEach(async () => {
+  const restored = await fetch(baseURL + '/api/data/import', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...initialWorkspace, mode: 'replace' }),
+  })
+  assert.ok(restored.ok, await restored.text())
 })
 after(async () => {
   await browser?.close()

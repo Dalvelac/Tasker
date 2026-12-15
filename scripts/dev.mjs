@@ -32,6 +32,23 @@ if (!existsSync(wranglerBin)) {
   process.exit(1)
 }
 
+// Fail early with an actionable message when a port is taken
+import { createServer } from 'node:net'
+for (const [label, port, flag] of [
+  ['API', apiPort, '--api-port'],
+  ['web UI', webPort, '--port'],
+]) {
+  const free = await new Promise((done) => {
+    const probe = createServer()
+    probe.once('error', () => done(false))
+    probe.listen(port, '127.0.0.1', () => probe.close(() => done(true)))
+  })
+  if (!free) {
+    console.error(`Port ${port} (${label}) is already in use. Stop the other process or pass ${flag} <port>.`)
+    process.exit(1)
+  }
+}
+
 // Coordinate exclusive access to persistDir before running migrations or launching servers
 let devLock = null
 try {

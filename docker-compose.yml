@@ -5,6 +5,9 @@ services:
       # Bound to localhost by default. For remote access, put Tasker behind an
       # authenticated reverse proxy (e.g. Cloudflare Access, Caddy/Nginx auth, or Tailscale).
       - "${TASKER_BIND_HOST:-127.0.0.1}:${TASKER_PORT:-8788}:8788"
+    environment:
+      # Set to 1 once to fill an empty volume with sample tasks and notes.
+      - TASKER_SEED_DEMO=${TASKER_SEED_DEMO:-0}
     volumes:
       - tasker_data:/data
     restart: unless-stopped

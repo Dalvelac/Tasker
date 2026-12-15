@@ -1197,6 +1197,10 @@
   font-size: 13px;
 }
 
+.shortcut-help__header {
+  flex-wrap: wrap;
+}
+
 .shortcut-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -1609,7 +1613,9 @@ kbd {
 }
 
 @media (max-width: 720px) {
-  .stat-grid,
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat { padding: 10px 12px; }
+
   .form-grid--columns,
   .task-editor,
   .task-editor--expanded,
@@ -2623,5 +2629,126 @@ kbd {
 
   .split-divider {
     display: none;
+  }
+}
+
+/* First-run quickstart (dismissible, shown only on an empty workspace) */
+.quickstart {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+  padding: 8px 10px 8px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--radius);
+  background: var(--accent-subtle);
+}
+
+.quickstart > .icon-button {
+  flex: none;
+  align-self: flex-start;
+  margin-top: 4px;
+}
+
+.quickstart__keys {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.quickstart__keys span {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.quickstart__keys code {
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* Views inside split panes respond to the pane width, not the viewport */
+.split-pane__body {
+  container-type: inline-size;
+}
+
+@container (max-width: 860px) {
+  .dashboard-grid,
+  .command-grid,
+  .calendar-layout,
+  .plan-layout,
+  .content-grid,
+  .obsidian-import-layout,
+  .obsidian-vault,
+  .obsidian-vault__toolbar,
+  .obsidian-vault__panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .calendar-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .obsidian-vault__folders,
+  .obsidian-vault__files {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .view-header {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+}
+
+/* Task card header wraps its actions below the title instead of crushing the title */
+.task-card__top {
+  flex-wrap: wrap;
+}
+
+.task-card__title-wrap {
+  flex: 1 1 200px;
+}
+
+.task-card__top .task-actions {
+  margin-left: auto;
+}
+
+@media (max-width: 980px) {
+  .sidebar .sidebar__collapse-btn {
+    display: none;
+  }
+
+  .sidebar {
+    padding-bottom: 12px;
+  }
+}
+
+@media (max-width: 720px) {
+  .hotkey-status {
+    justify-content: flex-start;
+  }
+
+  .hotkey-status kbd,
+  .statusbar__muted,
+  .statusbar__btn kbd {
+    display: none;
+  }
+
+  .statusbar,
+  .statusbar__group {
+    white-space: nowrap;
   }
 }

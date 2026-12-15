@@ -1,6 +1,8 @@
 # Tasker Keyboard Interaction Specification
 
-Tasker treats keyboard interaction as a first-class architectural layer rather than scattered event handlers.
+Press `?` for the active shortcuts. Choose **Default**, **Vim** or **i3** in the dialog to switch profiles immediately. **Customize** opens the keymap editor. Profile choices and individual overrides persist in this browser.
+
+In an empty Inbox, Today or Dashboard, the quickstart shows the current keys for capture, palette, split panes and help. Choose **Add first task** and try `Review PR tomorrow 14:00 30m !high`. Dismissal is saved in this browser.
 
 ## 1. Architecture
 
@@ -21,6 +23,8 @@ Tasker treats keyboard interaction as a first-class architectural layer rather t
 
 ## 2. Built-in Profiles
 
+Single letters are unshifted unless `Shift` is written explicitly. For a sequence like `G I`, press `g`, release it and press `i`. Press `Escape` to cancel a pending sequence.
+
 | Action | Default (Linear/Todoist) | Vim-inspired | i3 / dwm-inspired |
 |---|---|---|---|
 | Command Palette | `Ctrl+K` | `Ctrl+K` | `Alt+D` |
@@ -34,17 +38,29 @@ Tasker treats keyboard interaction as a first-class architectural layer rather t
 | Inline Edit Title | `E` | `I` | `E` |
 | Open Details | `Enter` | `Enter` | `Enter` |
 | Today / Tomorrow | `T` / `M` | `T` / `M` | `T` / `M` |
+| File in section or Inbox | `S` | `S` | `S` |
+| Clear schedule | `Shift+U` | `Shift+U` | `Shift+U` |
+| Show or hide completed | `V` | `Shift+C` | `V` |
 | Cycle Priority | `P` | `P` | `P` |
 | Recurrence | `R` | `R` | `R` |
 | Duplicate | `Shift+D` | `Y Y` | `Shift+D` |
 | Delete | `Delete` | `D D` | `Delete` |
 | Reorder Up / Down | `Alt+ArrowUp` / `Alt+ArrowDown` | `Alt+K` / `Alt+J` | `Alt+Shift+K` / `Alt+Shift+J` |
 | Select Task / All / Clear | `X` / `Shift+A` / `Escape` | `Shift+V` / `Shift+A` / `Escape` | `X` / `Shift+A` / `Escape` |
+| Toggle sidebar | `Alt+S` | `Alt+S` | `Alt+S` |
+| Toggle compact density | `Alt+B` | `Alt+B` | `Alt+B` |
+| Toggle dark or light theme | `Alt+T` | `Alt+T` | `Alt+T` |
 | Split Pane Toggle / Flip | `Alt+V` / `Alt+E` | `Alt+V` / `Alt+E` | `Alt+V` / `Alt+E` |
 | Focus Pane 1 / Pane 2 | `[` / `]` | `Alt+H` / `Alt+L` | `Alt+H` / `Alt+L` |
 | Resize Pane Shrink / Grow | `Alt+Shift+H` / `Alt+Shift+L` | `Alt+Shift+H` / `Alt+Shift+L` | `Alt+Shift+H` / `Alt+Shift+L` |
 | Go to Views | `G D`, `G T`, `G P`, `G I`, `G C`, `G S`, `G V`, `G ,` + digits `1`–`0` | Same | Same |
 
-## 3. Optional Vim Modal Indicator
+## 3. Filing and navigation
+
+- **File tasks.** Focus a task with `J` or `K`, or select several tasks in the active pane. Press `S`, type part of the destination name, then use `↑` or `↓` and `Enter`. Choose **Inbox (Unassigned)** to remove a section assignment. `Escape` closes the picker without moving anything.
+- **Browse the calendar.** Press `G C`, then focus a day. `←` and `→` select the previous or next day. `↑` and `↓` move by one week, including across month boundaries. These keys apply only to focused day buttons.
+- **Recover space.** `Alt+S` hides or restores the sidebar. The collapsed state survives reloads. Its toggle button shows the current binding in the tooltip.
+
+## 4. Optional Vim Modal Indicator
 
 Users can opt into `interactionMode: "vim-modal"` in **Shortcuts** (`#/shortcuts`) or `tasker.config.json`. This surfaces `NORMAL` / `VISUAL` / `INSERT` mode indicators in the i3-style bottom status bar without forcing modal editing on standard users.

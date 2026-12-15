@@ -34,3 +34,9 @@ tasker-web/dist
 *.log
 *.zip
 .DS_Store
+**/*.sqlite
+**/*.sqlite-wal
+**/*.sqlite-shm
+**/*.db
+**/*.db-wal
+**/*.db-shm
