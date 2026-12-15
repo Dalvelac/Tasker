@@ -50,3 +50,8 @@ Verified 97 unit/API checks and 50 Chromium tests, lint and production build.
 
 95321d1 completed deterministic scheduling. The existing vault toolbar now offers Review files using the same Markdown and ZIP parser. This transaction path is for an existing folder and at most 20 files / 1 MB. Full bodies are loaded for comparisons. Conflicts default to skip. Merge appends, copies get unique filenames, and the same transaction creates undo receipts. A guard on the receipt's non-null task_id aborts stale D1 batches. Matching planner titles are informational and limited to loaded records. The existing resumable path still handles larger imports, new vaults and drag-and-drop. Atomic rollback and Chromium compare/merge/undo tests passed, with inspected screenshot. Next implement the standalone CLI.
 Verified 98 unit/API checks and 51 Chromium tests, lint and production build.
+
+## Standalone CLI
+
+5b22805 completed Markdown review. bin/tasker.mjs runs with Node alone. Commands include add, inbox, today, list, search, schedule, done, focus and completion. CLI focus emits its own result, separate from browser history. HTTP is limited to unauthenticated loopback. HTTPS uses a private bearer file for a validating proxy or Cloudflare Access service credentials. See docs/CLI.md. Automated checks cover argument validation, secret handling, idempotent creation and optimistic conflicts against isolated Pages. No remote auth service was used.
+Verified 100 unit/API checks and 52 Chromium/local Pages tests, plus lint. Bash completion syntax passed. Zsh and Fish are unavailable here.
