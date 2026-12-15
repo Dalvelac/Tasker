@@ -1,3 +1,4 @@
+import { OfflineTasks } from '../components/OfflineTasks'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { isActionable } from '../../shared/planner'
 import { useCalendar } from '../features/calendar/useCalendar'
@@ -506,6 +507,7 @@ export default function App() {
       }
     >
       <div className="hotkey-status">
+        <OfflineTasks tasks={tasks} settings={view === 'settings'} refresh={mutations.refreshAll} />
         <button className="button" type="button" onClick={() => setOverlay('layouts')} title="Workspace layouts">
           <span className="layout-label">{activeLayout?.name ?? 'Layouts'}</span>
           {bindings['layout.manage'] && <kbd aria-hidden="true">{bindings['layout.manage']}</kbd>}

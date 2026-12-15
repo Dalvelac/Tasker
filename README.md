@@ -1013,3 +1013,5 @@ In an existing Markdown folder, choose **Review files** for a transaction coveri
 A stale revision or new collision cancels the entire reviewed transaction. Reload and review again if the connection drops before you receive confirmation. Undo groups the changes. For larger sets, new vaults or interrupted transfers, **Add files** and drag-and-drop continue to use resumable per-file checkpoints. Those transfers can save some files before interruption.
 
 The [standalone CLI](docs/CLI.md) supports keyboard capture, scheduling, completion, search and JSON scripting with Node.js alone.
+
+[Private-device offline tasks](docs/OFFLINE.md) support queued capture, title editing and completion on explicitly enabled single-user deployments.

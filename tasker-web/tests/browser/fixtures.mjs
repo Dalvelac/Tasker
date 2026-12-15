@@ -45,6 +45,8 @@ before(async () => {
       'pages',
       'dev',
       'dist',
+      '--binding',
+      'TASKER_OFFLINE_ID=isolated-browser-workspace',
       '--ip',
       '127.0.0.1',
       '--port',

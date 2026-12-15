@@ -2795,3 +2795,6 @@ kbd {
 .import-review .select { margin: 8px 0; }
 .import-compare { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; }
 .import-review pre { max-height: 200px; overflow: auto; white-space: pre-wrap; padding: 10px; font-size: 13px; background: var(--surface-card); }
+.offline-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block: 10px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.offline-row small { color: var(--accent); }
+.offline-row form { width: 100%; }

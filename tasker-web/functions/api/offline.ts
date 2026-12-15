@@ -1,5 +1,6 @@
 import type { AppContext } from '../_shared/db'
 import { error, json, readJson } from '../_shared/http'
+import { activeSql, requestDay } from '../_shared/planner'
 import { changeTask, insertTask } from '../_shared/taskWrites'
 
 async function hash(value: string) {
@@ -15,7 +16,16 @@ async function workspace({ env }: AppContext) {
 }
 
 export async function onRequestGet(context: AppContext) {
-  return json({ workspace: await workspace(context) }, { headers: { 'Cache-Control': 'no-store' } })
+  const scope = await workspace(context)
+  const headers = { 'Cache-Control': 'no-store' }
+  if (!scope || !new URL(context.request.url).searchParams.has('list')) return json({ workspace: scope }, { headers })
+  const day = requestDay(context.request)
+  if (!day) return error('Invalid time zone')
+  const rows = await context.env.DB.prepare(
+    "SELECT id,created_at,revision,title,date,priority FROM tasks WHERE kind='task' AND " + activeSql +
+    ' ORDER BY date IS NULL, date, start_time, id DESC LIMIT 250',
+  ).bind(day.today).all()
+  return json({ workspace: scope, rows: rows.results }, { headers })
 }
 
 export async function onRequestPost(context: AppContext) {
