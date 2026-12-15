@@ -2791,3 +2791,7 @@ kbd {
 .slot-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center; padding-block: 8px; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
 .slot-row strong { font-variant-numeric: tabular-nums; }
 .calendar-conflict { color: var(--danger); font-weight: 600; }
+.import-review { padding-block: 14px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.import-review .select { margin: 8px 0; }
+.import-compare { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,260px),1fr)); gap: 12px; }
+.import-review pre { max-height: 200px; overflow: auto; white-space: pre-wrap; padding: 10px; font-size: 13px; background: var(--surface-card); }

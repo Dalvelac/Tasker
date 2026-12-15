@@ -1005,3 +1005,9 @@ AGPL-3.0
 Built by [Daniel Alves](https://github.com/Dalvelac).
 
 See [optional read-only Google Calendar setup](docs/GOOGLE-CALENDAR.md) for private deployments.
+
+### Review a Markdown import
+
+In an existing Markdown folder, choose **Review files** for a transaction covering up to 20 files and 1 MB of reviewed content. Compare full incoming and existing notes, see matching titles in the loaded planner, then choose Skip, Replace, Merge or Create under a new name. Merge appends Markdown after a horizontal rule and preserves the original title. Repeated incoming paths can be skipped or copied. Task records are never overwritten by a Markdown import.
+
+A stale revision or new collision cancels the entire reviewed transaction. Reload and review again if the connection drops before you receive confirmation. Undo groups the changes. For larger sets, new vaults or interrupted transfers, **Add files** and drag-and-drop continue to use resumable per-file checkpoints. Those transfers can save some files before interruption.

@@ -305,6 +305,10 @@ export default function App() {
           sections={sections}
           tasks={notes}
           plannerTasks={tasks}
+          onReviewed={async tokens => {
+            undoStack.rememberTokens(tokens, 'Markdown import')
+            await mutations.refreshAll()
+          }}
           noteId={Number(viewParams.get('note')) || null}
           vaultId={viewParams.has('vault') ? Number(viewParams.get('vault')) : null}
           onCreateObsidianNote={notebook.createNote}

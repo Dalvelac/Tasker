@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { MarkdownReview } from '../components/MarkdownReview'
 import { ObsidianDropzone } from '../components/ObsidianDropzone'
 import { NoteRecord } from '../features/notebooks/components/NoteRecord'
 import { NotebookFileBrowser } from '../features/notebooks/components/NotebookFileBrowser'
@@ -13,6 +14,7 @@ type Props = {
   sections: Section[]
   tasks: Task[]
   plannerTasks?: Task[]
+  onReviewed: (tokens: string[]) => Promise<void>
   noteId: number | null
   vaultId: number | null
   onCreateObsidianNote: (id: number, path: string, body?: string) => Promise<number>
@@ -38,6 +40,7 @@ const unfiled: Section = {
   updated_at: '',
 }
 export function ObsidianImportView(p: Props) {
+  const [review, setReview] = useState<{files: File[]; id: number} | null>(null)
   const [newNote, setNewNote] = useState<number | null>(null)
   const [names, setNames] = useState<Record<number, string>>({})
   const counts = new Map<number, number>()
@@ -88,6 +91,8 @@ export function ObsidianImportView(p: Props) {
   }
   return (
     <section className="view">
+      {review && <MarkdownReview files={review.files} sectionId={review.id} tasks={p.plannerTasks ?? []}
+        onSaved={p.onReviewed} onClose={() => setReview(null)} />}
       <div className="view-header">
         <h2 className="view-title">Markdown vault</h2>
       </div>
@@ -127,6 +132,7 @@ export function ObsidianImportView(p: Props) {
                     key={vault.id}
                     compact
                     destinationKey={String(vault.id)}
+                    onReview={files => beforeNavigation(() => setReview({files, id: vault.id}))}
                     existingNotes={notes.map((n) => ({ id: n.id, path: notePath(n), revision: n.revision }))}
                     title="Add to folder"
                     buttonLabel="Add files"

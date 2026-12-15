@@ -45,3 +45,8 @@ Verified 95 unit/API tests, lint, production build and 49/49 Chromium tests on t
 
 ed652df completed read-only calendar access. Calendar and Plan My Day share interval calculations, including busy all-day events, local times, adjacent intervals and nested overlaps. Plan My Day suggests up to five non-overlapping slots for a chosen date, using local working hours and deadline/priority order. Enter accepts through the revision-checked task mutation and preserves the deadline. Undo is supported. It is an advisory snapshot, not an external reservation. Unit tests cover the interval algorithm. The browser test exercises keyboard acceptance, overlapping meetings, deadline preservation and undo. Visually inspected the suggested-times panel. Next add transactionally reviewed Markdown imports.
 Verified 97 unit/API checks and 50 Chromium tests, lint and production build.
+
+## Markdown review
+
+95321d1 completed deterministic scheduling. The existing vault toolbar now offers Review files using the same Markdown and ZIP parser. This transaction path is for an existing folder and at most 20 files / 1 MB. Full bodies are loaded for comparisons. Conflicts default to skip. Merge appends, copies get unique filenames, and the same transaction creates undo receipts. A guard on the receipt's non-null task_id aborts stale D1 batches. Matching planner titles are informational and limited to loaded records. The existing resumable path still handles larger imports, new vaults and drag-and-drop. Atomic rollback and Chromium compare/merge/undo tests passed, with inspected screenshot. Next implement the standalone CLI.
+Verified 98 unit/API checks and 51 Chromium tests, lint and production build.

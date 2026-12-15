@@ -17,6 +17,7 @@ type ObsidianDropzoneProps = {
   buttonLabel?: string
   destinationKey?: string
   compact?: boolean
+  onReview?: (files: File[]) => void
   existingNotes?: ExistingImportNote[]
   onImport: (input: ObsidianImport) => Promise<string | void>
 }
@@ -36,8 +37,10 @@ export function ObsidianDropzone({
   compact = false,
   destinationKey = 'new',
   existingNotes = [],
+  onReview,
   onImport,
 }: ObsidianDropzoneProps) {
+  const preview = useRef(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
@@ -224,14 +227,23 @@ export function ObsidianDropzone({
         accept=".zip,.md,text/markdown,text/x-markdown"
         className="visually-hidden"
         multiple
-        onChange={(event) => void importFiles(Array.from(event.target.files ?? []))}
+        onChange={event => {
+          const files = Array.from(event.target.files ?? [])
+          if (preview.current && onReview && files.length) {
+            event.target.value = ''
+            onReview(files)
+          } else void importFiles(files)
+          preview.current = false
+        }}
         type="file"
       />
       <div>
         <h3 className="card-title">{title}</h3>
         <p className="view-description">{description}</p>
       </div>
-      <button className="button" disabled={isImporting} onClick={() => inputRef.current?.click()} type="button">
+      {onReview && <button className="button" type="button" disabled={isImporting || !!pendingConflict}
+        onClick={() => { preview.current = true; inputRef.current?.click() }}>Review files</button>}
+      <button className="button" disabled={isImporting} onClick={() => { preview.current = false; inputRef.current?.click() }} type="button">
         {isImporting ? 'Importing...' : buttonLabel}
       </button>
       {pendingConflict && !isImporting && (
