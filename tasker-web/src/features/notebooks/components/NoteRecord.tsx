@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { getTask, listTasks } from '../../tasks/api'
+import type { Section } from '../../sections/types'
 import type { Task, TaskInput } from '../../tasks/types'
 import { useResource } from '../../../lib/useResource'
 import { beforeNavigation, followLink, viewUrl, type NavigationIntent } from '../../../app/routes'
 import { Dialog } from '../../../components/Dialog'
 import { NotebookEditor } from './NotebookEditor'
 import { fileName, normalizePath, notePath } from '../utils'
+import { noteLinksToTarget, resolveWikilink } from '../wikilinks'
 
 type Props = {
   summary: Task
   allNotes?: Task[]
+  sections?: Section[]
   linkedTasks?: Task[]
   startEditing: boolean
   onEditorOpened: () => void
@@ -66,18 +69,10 @@ export function NoteRecord({ summary, ...actions }: Props) {
   )
 }
 
-function matchesWikilink(lowerNotes: string, target: string) {
-  if (!target) return false
-  return (
-    lowerNotes.includes(`[[${target}]]`) ||
-    lowerNotes.includes(`[[${target}|`) ||
-    lowerNotes.includes(`[[${target}#`)
-  )
-}
-
 function Editor({
   note,
   allNotes = [],
+  sections = [],
   linkedTasks = [],
   startEditing,
   onEditorOpened,
@@ -97,6 +92,8 @@ function Editor({
   }, [startEditing, onEditorOpened])
   const [fullscreen, setFullscreen] = useState(false)
   const [pending, setPending] = useState<NavigationIntent | null>(null)
+  const [ambiguousLink, setAmbiguousLink] = useState<{ target: string; candidates: Task[] } | null>(null)
+  const [linkNotice, setLinkNotice] = useState('')
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [created, setCreated] = useState<number | null>(null)
@@ -198,25 +195,33 @@ function Editor({
     setPending(null)
   }
   const noteStem = fileName(notePath(note)).replace(/\.md$/i, '').toLowerCase()
-  const noteTitleLower = note.title.toLowerCase()
+  const notePathWithoutExt = notePath(note).replace(/\.md$/i, '')
+  const allNotesRef = useRef(allNotes)
+  useEffect(() => {
+    allNotesRef.current = allNotes
+  }, [allNotes])
+
   const [remoteBacklinks, setRemoteBacklinks] = useState<Task[]>([])
   useEffect(() => {
     let active = true
     const controller = new AbortController()
-    const targetTitleLower = note.title.toLowerCase()
-    const queries = [...new Set([`[[${note.title}`, `[[${noteStem}`].filter((q) => q.length > 2))]
+    const queries = [
+      ...new Set(
+        [`[[${note.title}`, `[[${noteStem}`, `[[${notePathWithoutExt}`].filter((q) => q.length > 2),
+      ),
+    ]
     void Promise.all(
       queries.map((q) =>
         listTasks({ kind: 'vault', includeDone: true, summary: true, q }, controller.signal).catch(() => []),
       ),
     ).then((batches) => {
       if (!active) return
+      const candidates = allNotesRef.current
       const seen = new Map<number, Task>()
       for (const rows of batches) {
         for (const row of rows) {
           if (row.id === note.id) continue
-          const lower = (row.notes ?? '').toLowerCase()
-          if (matchesWikilink(lower, targetTitleLower) || matchesWikilink(lower, noteStem)) {
+          if (noteLinksToTarget(row, note, candidates, row.notes ?? '')) {
             seen.set(row.id, row)
           }
         }
@@ -227,25 +232,24 @@ function Editor({
       active = false
       controller.abort()
     }
-  }, [note.id, note.title, noteStem])
+  }, [note, noteStem, notePathWithoutExt])
 
-  const localBacklinks = allNotes.filter((other) => {
-    if (other.id === note.id || !other.notes) return false
-    const lower = other.notes.toLowerCase()
-    return matchesWikilink(lower, noteTitleLower) || matchesWikilink(lower, noteStem)
-  })
+  const localBacklinks = allNotes.filter((other) => noteLinksToTarget(other, note, allNotes))
   const backlinks = [...new Map([...localBacklinks, ...remoteBacklinks].map((n) => [n.id, n])).values()]
+
+  const sectionNameById = new Map(sections.map((s) => [s.id, s.name]))
 
   function handleWikilink(target: string) {
     if (!onSelectNote) return
-    const withoutHeading = target.split('#')[0] ?? ''
-    const clean = withoutHeading.replace(/\.md$/i, '').trim().toLowerCase()
-    if (!clean) return
-    const match = allNotes.find((candidate) => {
-      const stem = fileName(notePath(candidate)).replace(/\.md$/i, '').toLowerCase()
-      return candidate.title.toLowerCase() === clean || stem === clean || notePath(candidate).toLowerCase() === `${clean}.md`
-    })
-    if (match) onSelectNote(match)
+    setLinkNotice('')
+    const resolved = resolveWikilink(target, note, allNotes)
+    if (resolved.status === 'resolved') {
+      onSelectNote(resolved.note)
+    } else if (resolved.status === 'ambiguous') {
+      setAmbiguousLink({ target, candidates: resolved.candidates })
+    } else {
+      setLinkNotice(`No note found matching [[${target}]].`)
+    }
   }
 
   return (
@@ -355,6 +359,38 @@ function Editor({
         <p role="alert" className="form-error">
           {error}
         </p>
+      )}
+      {linkNotice && <p role="status">{linkNotice}</p>}
+      {ambiguousLink && (
+        <Dialog label="Choose linked note" onClose={() => setAmbiguousLink(null)}>
+          <div className="form-grid">
+            <h2>Multiple notes match [[{ambiguousLink.target}]]</h2>
+            <p className="view-description">Select which note to open:</p>
+            <div className="task-list">
+              {ambiguousLink.candidates.map((candidate) => {
+                const folderName = sectionNameById.get(candidate.section_id ?? 0) ?? 'Unfiled notes'
+                return (
+                  <button
+                    key={candidate.id}
+                    type="button"
+                    className="button"
+                    onClick={() => {
+                      setAmbiguousLink(null)
+                      onSelectNote?.(candidate)
+                    }}
+                  >
+                    {folderName} / {notePath(candidate)}
+                  </button>
+                )
+              })}
+            </div>
+            <div className="inline-actions">
+              <button type="button" className="button button--ghost" onClick={() => setAmbiguousLink(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Dialog>
       )}
       {(backlinks.length > 0 || linkedTasks.length > 0) && (
         <section className="card card--pad note-connections" aria-label="Note connections">

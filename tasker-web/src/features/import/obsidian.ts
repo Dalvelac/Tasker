@@ -1,15 +1,113 @@
+import { notePathKey } from '../../../shared/notePathKey.ts'
+
 export type ImportedMarkdownNote = {
   title: string
   content: string
   path: string
 }
 
-export type ImportProgress = { sectionId?: number; sectionName?: string; completed: number[]; requestKey?: string }
+export type ImportConflictPolicy = 'keep-both' | 'skip' | 'replace'
+
+export type ImportCollision = {
+  key: string
+  kind: 'batch' | 'existing'
+  paths: string[]
+  indices: number[]
+  existingId?: number
+  existingPath?: string
+}
+
+export type ImportProgress = {
+  sectionId?: number
+  sectionName?: string
+  completed: number[]
+  skipped?: number[]
+  unresolved?: number[]
+  resolvedPaths?: Record<number, string>
+  conflictPolicy?: ImportConflictPolicy
+  requestKey?: string
+}
+
 export type ObsidianImport = {
   progress?: ImportProgress
   onProgress?: (progress: ImportProgress) => void
+  conflictPolicy?: ImportConflictPolicy
   sectionName: string
   notes: ImportedMarkdownNote[]
+}
+
+export function detectImportCollisions(
+  notes: ImportedMarkdownNote[],
+  existingNotes: Array<{ id: number; path: string }> = [],
+  completed: number[] = [],
+  skipped: number[] = [],
+): ImportCollision[] {
+  const doneSet = new Set([...completed, ...skipped])
+  const existingByKey = new Map<string, { id: number; path: string }>()
+  for (const item of existingNotes) {
+    const key = notePathKey(item.path)
+    const prev = existingByKey.get(key)
+    if (!prev || item.id < prev.id) {
+      existingByKey.set(key, item)
+    }
+  }
+
+  const grouped = new Map<string, { paths: string[]; indices: number[] }>()
+  notes.forEach((note, index) => {
+    if (doneSet.has(index)) return
+    const key = notePathKey(note.path)
+    const bucket = grouped.get(key)
+    if (bucket) {
+      bucket.paths.push(note.path)
+      bucket.indices.push(index)
+    } else {
+      grouped.set(key, { paths: [note.path], indices: [index] })
+    }
+  })
+
+  const collisions: ImportCollision[] = []
+  for (const [key, group] of grouped.entries()) {
+    const existing = existingByKey.get(key)
+    if (group.indices.length > 1) {
+      collisions.push({
+        key,
+        kind: 'batch',
+        paths: group.paths,
+        indices: group.indices,
+        ...(existing ? { existingId: existing.id, existingPath: existing.path } : {}),
+      })
+    } else if (existing) {
+      collisions.push({
+        key,
+        kind: 'existing',
+        paths: group.paths,
+        indices: group.indices,
+        existingId: existing.id,
+        existingPath: existing.path,
+      })
+    }
+  }
+  return collisions
+}
+
+export function allocateUniqueImportPath(path: string, occupiedKeys: Set<string>): string {
+  const normalized = path.replace(/\\/g, '/').replace(/^\/+/, '').trim() || 'Untitled.md'
+  const ensuredMd = normalized.toLowerCase().endsWith('.md') ? normalized : `${normalized}.md`
+  if (!occupiedKeys.has(notePathKey(ensuredMd))) {
+    occupiedKeys.add(notePathKey(ensuredMd))
+    return ensuredMd
+  }
+  const parts = ensuredMd.split('/')
+  const name = parts.pop() ?? 'Untitled.md'
+  const folder = parts.length > 0 ? `${parts.join('/')}/` : ''
+  const baseName = name.replace(/\.md$/i, '')
+  let index = 2
+  while (occupiedKeys.has(notePathKey(`${folder}${baseName} ${index}.md`))) {
+    index += 1
+  }
+  const candidate = `${folder}${baseName} ${index}.md`
+  occupiedKeys.add(notePathKey(candidate))
+  return candidate
 }
 
 type ZipEntry = {

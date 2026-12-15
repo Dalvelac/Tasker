@@ -3,7 +3,7 @@ import { ObsidianDropzone } from '../components/ObsidianDropzone'
 import { NoteRecord } from '../features/notebooks/components/NoteRecord'
 import { NotebookFileBrowser } from '../features/notebooks/components/NotebookFileBrowser'
 import { NotebookSidebar } from '../features/notebooks/components/NotebookSidebar'
-import { fileName, naturalCompare, normalizePath, uniquePath } from '../features/notebooks/utils'
+import { fileName, naturalCompare, normalizePath, notePath, uniquePath } from '../features/notebooks/utils'
 import { beforeNavigation, commitRoute, navigate, viewUrl } from '../app/routes'
 import type { ObsidianImport } from '../features/import/obsidian'
 import type { Section } from '../features/sections/types'
@@ -20,7 +20,7 @@ type Props = {
   onDeleteTask: (id: number, revision?: number) => Promise<void>
   onCreateTask: (input: TaskInput) => Promise<number>
   onImportObsidianNotes: (input: ObsidianImport) => Promise<string | void>
-  onImportObsidianNotesIntoSection: (id: number, input: ObsidianImport) => Promise<void>
+  onImportObsidianNotesIntoSection: (id: number, input: ObsidianImport) => Promise<string | void>
   onRenameObsidianVault: (id: number, name: string) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
 }
@@ -127,13 +127,11 @@ export function ObsidianImportView(p: Props) {
                     key={vault.id}
                     compact
                     destinationKey={String(vault.id)}
+                    existingNotes={notes.map((n) => ({ id: n.id, path: notePath(n) }))}
                     title="Add to folder"
                     buttonLabel="Add files"
                     description="Add Markdown files or a ZIP."
-                    onImport={async (input) => {
-                      await p.onImportObsidianNotesIntoSection(vault.id, input)
-                      return `Saved ${input.notes.length} notes in “${vault.name}”.`
-                    }}
+                    onImport={(input) => p.onImportObsidianNotesIntoSection(vault.id, input)}
                   />
                 )}
               </div>
@@ -155,6 +153,7 @@ export function ObsidianImportView(p: Props) {
                     key={selected.id}
                     summary={selected}
                     allNotes={p.tasks}
+                    sections={vaults}
                     linkedTasks={(p.plannerTasks ?? []).filter((t) => t.linked_note_id === selected.id)}
                     startEditing={newNote === selected.id}
                     onEditorOpened={() => setNewNote(null)}

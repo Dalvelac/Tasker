@@ -1,5 +1,12 @@
 import { useRef, useState, type DragEvent } from 'react'
-import { parseObsidianImport, type ImportProgress, type ObsidianImport } from '../features/import/obsidian'
+import {
+  detectImportCollisions,
+  parseObsidianImport,
+  type ImportCollision,
+  type ImportConflictPolicy,
+  type ImportProgress,
+  type ObsidianImport,
+} from '../features/import/obsidian'
 
 type ObsidianDropzoneProps = {
   title?: string
@@ -7,7 +14,16 @@ type ObsidianDropzoneProps = {
   buttonLabel?: string
   destinationKey?: string
   compact?: boolean
+  existingNotes?: Array<{ id: number; path: string }>
   onImport: (input: ObsidianImport) => Promise<string | void>
+}
+
+type PendingConflict = {
+  files: File[]
+  parsed: ObsidianImport
+  key: string
+  progress: ImportProgress
+  collisions: ImportCollision[]
 }
 
 export function ObsidianDropzone({
@@ -16,20 +32,96 @@ export function ObsidianDropzone({
   buttonLabel = 'Choose files',
   compact = false,
   destinationKey = 'new',
+  existingNotes = [],
   onImport,
 }: ObsidianDropzoneProps) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [isDragging, setIsDragging] = useState(false)
   const [isImporting, setIsImporting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [pendingConflict, setPendingConflict] = useState<PendingConflict | null>(null)
 
   const checkpoints = useRef(new Map<string, ImportProgress>())
   const [retryFiles, setRetryFiles] = useState<File[]>([])
+
+  function persistProgress(key: string, next: ImportProgress) {
+    checkpoints.current.set(key, next)
+    try {
+      sessionStorage.setItem(key, JSON.stringify(next))
+    } catch {
+      /* The current import can continue. */
+    }
+  }
+
+  function clearCheckpoint(key: string) {
+    checkpoints.current.delete(key)
+    try {
+      sessionStorage.removeItem(key)
+    } catch {
+      /* No persistent checkpoint. */
+    }
+  }
+
+  async function executeImport(
+    files: File[],
+    parsed: ObsidianImport,
+    key: string,
+    progress: ImportProgress,
+    policy?: ImportConflictPolicy,
+  ) {
+    setIsImporting(true)
+    setPendingConflict(null)
+    if (policy) {
+      progress.conflictPolicy = policy
+      progress.unresolved = []
+      parsed.conflictPolicy = policy
+    }
+
+    try {
+      parsed.progress = progress
+      parsed.onProgress = (next) => {
+        persistProgress(key, next)
+        const skippedCount = next.skipped?.length ?? 0
+        const doneCount = next.completed.length + skippedCount
+        setMessage(
+          `${next.completed.length} of ${parsed.notes.length} files saved${skippedCount ? ` (${skippedCount} skipped)` : ''} in ${next.sectionName ?? title}${doneCount < parsed.notes.length ? '…' : '.'}`,
+        )
+      }
+      parsed.onProgress(progress)
+      setRetryFiles(files)
+
+      let nextMessage
+      try {
+        nextMessage = await onImport(parsed)
+      } catch (cause) {
+        const doneSet = new Set([...progress.completed, ...(progress.skipped ?? [])])
+        const pending = parsed.notes
+          .filter((_, index) => !doneSet.has(index))
+          .map((note) => note.path)
+        throw new Error(
+          `${cause instanceof Error ? cause.message : 'Import interrupted'}. ${progress.completed.length} of ${parsed.notes.length} saved. Remaining: ${pending.join(', ')}`,
+          { cause },
+        )
+      }
+
+      clearCheckpoint(key)
+      setRetryFiles([])
+      setMessage(nextMessage ?? `Imported ${parsed.notes.length} notes into "${parsed.sectionName}".`)
+    } catch (err) {
+      setMessage(err instanceof Error ? err.message : 'Could not import these notes.')
+    } finally {
+      setIsImporting(false)
+      setIsDragging(false)
+      if (inputRef.current) inputRef.current.value = ''
+    }
+  }
+
   async function importFiles(files: File[]) {
     if (files.length === 0 || isImporting) return
 
     setIsImporting(true)
     setMessage(null)
+    setPendingConflict(null)
 
     try {
       const parsed = await parseObsidianImport(files)
@@ -40,6 +132,8 @@ export function ObsidianDropzone({
       const key = 'tasker.import.' + destinationKey + '.' + digest
       let progress: ImportProgress = checkpoints.current.get(key) ?? {
         completed: [],
+        skipped: [],
+        resolvedPaths: {},
         requestKey: crypto.randomUUID(),
       }
       try {
@@ -47,43 +141,33 @@ export function ObsidianDropzone({
       } catch {
         /* Use in-memory progress. */
       }
-      parsed.progress = progress
-      parsed.onProgress = (next) => {
-        checkpoints.current.set(key, next)
-        try {
-          sessionStorage.setItem(key, JSON.stringify(next))
-        } catch {
-          /* The current import can continue. */
-        }
+
+      const collisions = detectImportCollisions(
+        parsed.notes,
+        existingNotes,
+        progress.completed,
+        progress.skipped ?? [],
+      )
+      if (collisions.length > 0 && !progress.conflictPolicy) {
+        progress.unresolved = [...new Set(collisions.flatMap((c) => c.indices))]
+        persistProgress(key, progress)
+        const summary = collisions
+          .slice(0, 3)
+          .map((c) => (c.kind === 'batch' ? c.paths.join(' / ') : `${c.paths[0]} (exists)`))
+          .join('; ')
+        setPendingConflict({ files, parsed, key, progress, collisions })
         setMessage(
-          `${next.completed.length} of ${parsed.notes.length} files saved in ${next.sectionName ?? title}.`,
+          `Detected ${collisions.length} filename collision${collisions.length === 1 ? '' : 's'} (${summary}). Choose Keep both, Skip conflicts, or Replace.`,
         )
+        setIsImporting(false)
+        setIsDragging(false)
+        if (inputRef.current) inputRef.current.value = ''
+        return
       }
-      parsed.onProgress(progress)
-      setRetryFiles(files)
-      let nextMessage
-      try {
-        nextMessage = await onImport(parsed)
-      } catch (cause) {
-        const pending = parsed.notes
-          .filter((_, index) => !progress.completed.includes(index))
-          .map((note) => note.path)
-        throw new Error(
-          `${cause instanceof Error ? cause.message : 'Import interrupted'}. ${progress.completed.length} of ${parsed.notes.length} saved. Remaining: ${pending.join(', ')}`,
-          { cause },
-        )
-      }
-      checkpoints.current.delete(key)
-      setRetryFiles([])
-      try {
-        sessionStorage.removeItem(key)
-      } catch {
-        /* No persistent checkpoint. */
-      }
-      setMessage(nextMessage ?? `Imported ${parsed.notes.length} notes into "${parsed.sectionName}".`)
+
+      await executeImport(files, parsed, key, progress, progress.conflictPolicy)
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not import these notes.')
-    } finally {
       setIsImporting(false)
       setIsDragging(false)
       if (inputRef.current) inputRef.current.value = ''
@@ -130,7 +214,67 @@ export function ObsidianDropzone({
       <button className="button" disabled={isImporting} onClick={() => inputRef.current?.click()} type="button">
         {isImporting ? 'Importing...' : buttonLabel}
       </button>
-      {retryFiles.length > 0 && !isImporting && (
+      {pendingConflict && !isImporting && (
+        <div className="inline-actions" role="group" aria-label="Resolve import filename collisions">
+          <button
+            className="button button--primary"
+            type="button"
+            onClick={() =>
+              void executeImport(
+                pendingConflict.files,
+                pendingConflict.parsed,
+                pendingConflict.key,
+                pendingConflict.progress,
+                'keep-both',
+              )
+            }
+          >
+            Keep both
+          </button>
+          <button
+            className="button"
+            type="button"
+            onClick={() =>
+              void executeImport(
+                pendingConflict.files,
+                pendingConflict.parsed,
+                pendingConflict.key,
+                pendingConflict.progress,
+                'skip',
+              )
+            }
+          >
+            Skip conflicts
+          </button>
+          <button
+            className="button"
+            type="button"
+            onClick={() =>
+              void executeImport(
+                pendingConflict.files,
+                pendingConflict.parsed,
+                pendingConflict.key,
+                pendingConflict.progress,
+                'replace',
+              )
+            }
+          >
+            Replace
+          </button>
+          <button
+            className="button button--ghost"
+            type="button"
+            onClick={() => {
+              clearCheckpoint(pendingConflict.key)
+              setPendingConflict(null)
+              setMessage('Import cancelled.')
+            }}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+      {retryFiles.length > 0 && !isImporting && !pendingConflict && (
         <button className="button" onClick={() => void importFiles(retryFiles)}>
           Retry remaining files
         </button>

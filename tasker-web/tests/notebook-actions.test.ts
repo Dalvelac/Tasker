@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Section, SectionInput } from '../src/features/sections/types.ts'
 import type { Task, TaskInput } from '../src/features/tasks/types.ts'
-import { createNotebookActionSet, type NotebookActionApi } from '../src/features/notebooks/actionCore.ts'
+import {
+  createNotebookActionSet,
+  ImportConflictError,
+  type NotebookActionApi,
+} from '../src/features/notebooks/actionCore.ts'
 import { uniqueNotebookName } from '../src/features/notebooks/utils.ts'
 
 function createHarness(tasks: Task[] = [], sections: Section[] = []) {
@@ -128,18 +132,78 @@ test('ambiguous pathless records are preserved when an import shares their title
   assert.equal(harness.updatedTasks.length, 0)
 })
 
-test('deduplicates repeated paths within one import batch', async () => {
-  const harness = createHarness()
-  await harness.actions.importNotesIntoSection(3, {
+test('detects case-colliding paths before writing and supports keep-both, skip, and replace with revision protection', async () => {
+  // Without an explicit conflict policy, colliding paths must not silently overwrite
+  const defaultHarness = createHarness()
+  const progress = { completed: [] as number[] }
+  await assert.rejects(
+    defaultHarness.actions.importNotesIntoSection(3, {
+      sectionName: 'Vault',
+      progress,
+      notes: [
+        { title: 'Memo', path: 'Memo.md', content: 'First file' },
+        { title: 'memo', path: 'memo.md', content: 'Second file' },
+      ],
+    }),
+    (err) => err instanceof ImportConflictError && err.collisions.length === 1,
+  )
+  assert.equal(defaultHarness.createdTasks.length, 0)
+  assert.equal(defaultHarness.updatedTasks.length, 0)
+
+  // keep-both preserves both bodies under distinct paths
+  const keepBothHarness = createHarness([], [{ id: 3, name: 'Vault' } as Section])
+  const keepBothMsg = await keepBothHarness.actions.importNotesIntoSection(3, {
     sectionName: 'Vault',
+    conflictPolicy: 'keep-both',
     notes: [
-      { title: 'Latest', path: 'Same.md', content: 'latest' },
-      { title: 'Earlier', path: 'same.md', content: 'earlier' },
+      { title: 'Memo', path: 'Memo.md', content: 'First file' },
+      { title: 'memo', path: 'memo.md', content: 'Second file' },
     ],
   })
-  assert.equal(harness.createdTasks.length, 1)
-  assert.equal(harness.updatedTasks.length, 1)
-  assert.equal(harness.updatedTasks[0][0], 101)
+  assert.equal(keepBothHarness.createdTasks.length, 2)
+  assert.deepEqual(
+    keepBothHarness.createdTasks.map((t) => [t.source_path, t.notes]),
+    [
+      ['Memo.md', 'First file'],
+      ['memo 2.md', 'Second file'],
+    ],
+  )
+  assert.match(keepBothMsg, /Saved 2 notes \(1 renamed to keep both\)/)
+
+  // skip keeps only the first file and reports skipped conflicts accurately
+  const skipHarness = createHarness([], [{ id: 3, name: 'Vault' } as Section])
+  const skipMsg = await skipHarness.actions.importNotesIntoSection(3, {
+    sectionName: 'Vault',
+    conflictPolicy: 'skip',
+    notes: [
+      { title: 'Memo', path: 'Memo.md', content: 'First file' },
+      { title: 'memo', path: 'memo.md', content: 'Second file' },
+    ],
+  })
+  assert.equal(skipHarness.createdTasks.length, 1)
+  assert.match(skipMsg, /Saved 1 note, skipped 1 conflicting file/)
+
+  // replace against an existing note passes expectedRevision for optimistic concurrency
+  const replaceHarness = createHarness(
+    [{ id: 7, section_id: 3, revision: 4, title: 'Memo', source_path: 'Memo.md', kind: 'note' } as Task],
+    [{ id: 3, name: 'Vault' } as Section],
+  )
+  await replaceHarness.actions.importNotesIntoSection(3, {
+    sectionName: 'Vault',
+    conflictPolicy: 'replace',
+    notes: [{ title: 'Memo', path: 'memo.md', content: 'Replaced body' }],
+  })
+  assert.deepEqual(replaceHarness.updatedTasks, [
+    [
+      7,
+      {
+        title: 'Memo',
+        notes: 'Replaced body',
+        source_path: 'memo.md',
+        expectedRevision: 4,
+      },
+    ],
+  ])
 })
 
 test('reports a useful fallback error and refreshes after a failed action', async () => {
