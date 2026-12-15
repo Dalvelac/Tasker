@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "test": "node --experimental-strip-types --test tests/*.test.ts",
-    "test:browser": "npm run build && node --test --test-isolation=none tests/browser/*.test.mjs"
+    "test:browser": "npm run build && node --test tests/browser/run.mjs"
   },
   "dependencies": {
     "react": "^19.2.5",
