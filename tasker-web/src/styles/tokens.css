@@ -1,36 +1,43 @@
 :root {
   --bg-main: #0b0f14;
-  --bg-secondary: #111827;
-  --card: #161e2e;
-  --card-hover: #1e293b;
-  --surface-sidebar: rgba(17, 24, 39, 0.88);
-  --surface-card: rgba(22, 30, 46, 0.92);
-  --surface-panel: rgba(17, 24, 39, 0.72);
-  --surface-subtle: rgba(17, 24, 39, 0.5);
-  --surface-input: #0f1622;
-  --surface-code: #080d14;
-  --border: #2a3441;
+  --bg-secondary: #101620;
+  --card: #131a26;
+  --card-hover: #192233;
+  --surface-sidebar: #0e131c;
+  --surface-card: #131a26;
+  --surface-panel: #0f1520;
+  --surface-subtle: #0d121a;
+  --surface-input: #0a0f17;
+  --surface-code: #080c12;
+  --border: #242f3d;
+  --border-subtle: color-mix(in srgb, var(--border) 62%, transparent);
   --text-primary: #e5e7eb;
-  --text-secondary: #9ca3af;
-  --text-muted: #a0adbf;
+  --text-secondary: #9aa5b4;
+  --text-muted: #7c899b;
   --text-code: #d9e7ff;
   --text-error: #ffb2b8;
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
+  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
+  --accent-subtle: color-mix(in srgb, var(--accent) 7%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 48%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent) 34%, transparent);
   --success: #22c55e;
   --warning: #f59e0b;
   --danger: #ef4444;
   --urgent: #f43f5e;
-  --inbox: #9ca3af;
-  --heat-0: #161b22;
+  --inbox: #94a3b8;
+  --heat-0: #161c26;
   --heat-1: #0e4429;
   --heat-2: #006d32;
   --heat-3: #26a641;
   --heat-4: #39d353;
   --font-sans: Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
-  --radius: 10px;
-  --sidebar-width: 268px;
+  --radius-sm: 4px;
+  --radius: 6px;
+  --radius-lg: 8px;
+  --sidebar-width: 262px;
   --statusbar-height: 30px;
 }
 
@@ -40,13 +47,14 @@
   --bg-secondary: #ffffff;
   --card: #ffffff;
   --card-hover: #f1f5f9;
-  --surface-sidebar: rgba(255, 255, 255, 0.96);
+  --surface-sidebar: #ffffff;
   --surface-card: #ffffff;
   --surface-panel: #f8fafc;
   --surface-subtle: #f1f5f9;
   --surface-input: #ffffff;
   --surface-code: #f1f5f9;
-  --border: #d5dce6;
+  --border: #cfd8e3;
+  --border-subtle: color-mix(in srgb, var(--border) 68%, transparent);
   --text-primary: #0f172a;
   --text-secondary: #475569;
   --text-muted: #64748b;
@@ -64,7 +72,7 @@
 }
 
 :root[data-density='compact'] .app-main {
-  padding: 16px 20px 54px;
+  padding: 14px 18px 54px;
 }
 
 :root[data-density='compact'] .card--pad {
@@ -72,15 +80,15 @@
 }
 
 :root[data-density='compact'] .task-card {
-  padding: 10px 12px;
+  padding: 9px 11px;
 }
 
 :root[data-sidebar-density='compact'] {
-  --sidebar-width: 228px;
+  --sidebar-width: 224px;
 }
 
 :root[data-sidebar-density='compact'] .sidebar {
-  padding: 14px 10px 44px;
+  padding: 12px 10px 44px;
 }
 
 :root[data-sidebar-density='compact'] .sidebar__button,

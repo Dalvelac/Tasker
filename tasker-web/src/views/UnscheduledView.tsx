@@ -42,7 +42,11 @@ export function UnscheduledView({
       <div className="card card--pad">
         <div className="task-list">
           {unscheduled.length === 0 ? (
-            <EmptyState title="Nothing floating" detail="All pending tasks have a date." />
+            <EmptyState
+              title="Nothing floating"
+              detail="All pending tasks have a scheduled date."
+              hint="Press c to capture an undated task"
+            />
           ) : (
             unscheduled.map((task) => (
               <div className="task-list" key={task.id}>
@@ -83,19 +87,23 @@ export function UnscheduledView({
       </div>
       {postponed.length > 0 && (
         <section className="card card--pad">
-          <h3>Postponed</h3>
-          {postponed.map((task) => (
-            <div key={task.id}>
-              <TaskCard
-                task={task}
-                sections={sections}
-                onUpdate={onUpdateTask}
-                onToggle={onToggleTask}
-                onDelete={onDeleteTask}
-              />
-              <p>{task.date ? 'Returns on ' + task.date : 'Choose a return date to schedule this task.'}</p>
-            </div>
-          ))}
+          <h3 className="card-title">Postponed</h3>
+          <div className="task-list">
+            {postponed.map((task) => (
+              <div className="task-list" key={task.id}>
+                <TaskCard
+                  task={task}
+                  sections={sections}
+                  onUpdate={onUpdateTask}
+                  onToggle={onToggleTask}
+                  onDelete={onDeleteTask}
+                />
+                <p className="field-hint">
+                  {task.date ? 'Returns on ' + task.date : 'Choose a return date to schedule this task.'}
+                </p>
+              </div>
+            ))}
+          </div>
         </section>
       )}
     </section>

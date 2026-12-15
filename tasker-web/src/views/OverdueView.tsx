@@ -31,7 +31,11 @@ export function OverdueView({ sections, tasks, selectedIds, onToggleSelect, onDe
       <div className="card card--pad">
         <div className="task-list">
           {overdue.length === 0 ? (
-            <EmptyState title="No overdue tasks" detail="Everything with a date is current." />
+            <EmptyState
+              title="No overdue tasks"
+              detail="All dated commitments are up to date."
+              hint="Press g t for Today · g u for Next 7 Days"
+            />
           ) : (
             overdue.map((task) => (
               <div className="task-list" key={task.id}>

@@ -5,6 +5,8 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-color: var(--border) transparent;
+  scrollbar-width: thin;
 }
 
 html {
@@ -19,18 +21,18 @@ body {
   background: var(--bg-main);
   color: var(--text-primary);
   font-family: var(--font-sans);
-  font-size: 15px;
+  font-size: 14.5px;
   line-height: 1.5;
+  caret-color: var(--accent);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-:root:not([data-theme='light']) body {
-  background:
-    radial-gradient(circle at top left, rgba(56, 189, 248, 0.12), transparent 28rem),
-    linear-gradient(180deg, #0b0f14 0%, #0b0f14 45%, #090c11 100%);
+::selection {
+  background: var(--accent-soft);
+  color: var(--text-primary);
 }
 
 button,

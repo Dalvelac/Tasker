@@ -262,7 +262,7 @@ export default function App() {
           onRenameObsidianVault={notebook.renameVault}
         />
       ) : (
-        !noteData.error && !sectionData.error && <p role="status">Loading vault…</p>
+        !noteData.error && !sectionData.error && <p role="status" className="loading-state">Loading vault…</p>
       )
     }
     if (targetView === 'sections') {
@@ -278,7 +278,7 @@ export default function App() {
         )
       )
     }
-    if (!taskData.value) return taskData.error ? null : <p role="status">Loading tasks…</p>
+    if (!taskData.value) return taskData.error ? null : <p role="status" className="loading-state">Loading tasks…</p>
 
     switch (targetView) {
       case 'section': {
@@ -426,21 +426,34 @@ export default function App() {
     >
       <div className="hotkey-status">
         <button className="button" type="button" onClick={openPalette}>
-          Command Palette <kbd>{bindings['palette.open'] ?? 'Ctrl+K'}</kbd>
+          Command Palette <kbd aria-hidden="true">{bindings['palette.open'] ?? 'Ctrl+K'}</kbd>
         </button>
         <button
           className={`button ${config.workspace.splitEnabled ? 'button--primary' : ''}`}
           type="button"
           onClick={() => void keyboard.executeAction('pane.toggleSplit')}
-          title="Toggle split-pane tiling workspace (Alt+V)"
+          title={`Toggle split-pane tiling workspace (${bindings['pane.toggleSplit'] ?? 'Alt+V'})`}
         >
           {config.workspace.splitEnabled ? 'Single pane' : 'Split pane'}
+          {bindings['pane.toggleSplit'] && <kbd aria-hidden="true">{bindings['pane.toggleSplit']}</kbd>}
         </button>
-        <button className="button" type="button" onClick={() => setOverlay('search')}>
+        <button
+          className="button"
+          type="button"
+          onClick={() => setOverlay('search')}
+          title={`Search tasks and notes (${bindings['search.open'] ?? '/'})`}
+        >
           Search
+          {bindings['search.open'] && <kbd aria-hidden="true">{bindings['search.open']}</kbd>}
         </button>
-        <button className="button button--primary" type="button" onClick={() => setOverlay('add')}>
+        <button
+          className="button button--primary"
+          type="button"
+          onClick={() => setOverlay('add')}
+          title={`Quick add task (${bindings['task.quickAdd'] ?? 'C'})`}
+        >
           Quick add
+          {bindings['task.quickAdd'] && <kbd aria-hidden="true">{bindings['task.quickAdd']}</kbd>}
         </button>
         <button
           className="button button--ghost"
@@ -488,6 +501,7 @@ export default function App() {
         onChangeSecondaryView={(secondaryView) => panes.changeSecondaryView(secondaryView)}
         onFlipOrientation={() => void keyboard.executeAction('pane.toggleOrientation')}
         onResize={panes.resizeSplit}
+        onSetRatio={panes.setSplitRatio}
         onCloseSplit={panes.closeSplit}
       />
 

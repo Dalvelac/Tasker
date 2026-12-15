@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useRef, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { navigationItems, type ViewId } from '../app/navigation'
 
 type SplitWorkspaceProps = {
@@ -14,6 +14,7 @@ type SplitWorkspaceProps = {
   onChangeSecondaryView: (view: ViewId) => void
   onFlipOrientation: () => void
   onResize: (delta: number) => void
+  onSetRatio?: (ratio: number) => void
   onCloseSplit: () => void
 }
 
@@ -30,8 +31,11 @@ export function SplitWorkspace({
   onChangeSecondaryView,
   onFlipOrientation,
   onResize,
+  onSetRatio,
   onCloseSplit,
 }: SplitWorkspaceProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+
   if (!splitEnabled) {
     return (
       <div className="workspace-single" data-pane="primary" tabIndex={-1}>
@@ -46,8 +50,32 @@ export function SplitWorkspace({
       ? { gridTemplateColumns: `minmax(280px, ${pct}%) 10px minmax(280px, ${100 - pct}%)` }
       : { gridTemplateRows: `minmax(240px, ${pct}%) 10px minmax(240px, ${100 - pct}%)` }
 
+  function handleDividerPointerDown(event: ReactPointerEvent<HTMLDivElement>) {
+    if (!onSetRatio || !containerRef.current) return
+    event.preventDefault()
+    const target = event.currentTarget
+    target.setPointerCapture?.(event.pointerId)
+    const rect = containerRef.current.getBoundingClientRect()
+    const updateFromPointer = (clientX: number, clientY: number) => {
+      const next =
+        orientation === 'horizontal'
+          ? (clientX - rect.left) / Math.max(1, rect.width)
+          : (clientY - rect.top) / Math.max(1, rect.height)
+      onSetRatio(next)
+    }
+    const onMove = (moveEvent: PointerEvent) => updateFromPointer(moveEvent.clientX, moveEvent.clientY)
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }
+
   return (
-    <div className={`split-workspace split-workspace--${orientation}`} style={gridTemplate}>
+    <div ref={containerRef} className={`split-workspace split-workspace--${orientation}`} style={gridTemplate}>
       <section
         className={`split-pane ${activePane === 'primary' ? 'is-active-pane' : ''}`}
         data-pane="primary"
@@ -89,13 +117,14 @@ export function SplitWorkspace({
       </section>
 
       <div
-        className="split-divider"
+        className={`split-divider split-divider--${orientation}`}
         role="separator"
         aria-orientation={orientation === 'horizontal' ? 'vertical' : 'horizontal'}
         aria-valuenow={pct}
         aria-valuemin={25}
         aria-valuemax={75}
-        title="Use Alt+Shift+H / Alt+Shift+L to resize"
+        title="Drag to resize or use Alt+Shift+H / Alt+Shift+L"
+        onPointerDown={handleDividerPointerDown}
       />
 
       <section

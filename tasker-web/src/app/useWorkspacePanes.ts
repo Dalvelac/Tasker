@@ -41,6 +41,19 @@ export function useWorkspacePanes({ config, updateConfig }: UseWorkspacePanesOpt
     }))
   }, [updateConfig])
 
+  const setSplitRatio = useCallback(
+    (ratio: number) => {
+      updateConfig((prev) => ({
+        ...prev,
+        workspace: {
+          ...prev.workspace,
+          splitRatio: Math.min(0.75, Math.max(0.25, Number(ratio.toFixed(2)))),
+        },
+      }))
+    },
+    [updateConfig],
+  )
+
   const resizeSplit = useCallback(
     (delta: number) => {
       updateConfig((prev) => ({
@@ -83,6 +96,7 @@ export function useWorkspacePanes({ config, updateConfig }: UseWorkspacePanesOpt
     toggleSplit,
     toggleOrientation,
     resizeSplit,
+    setSplitRatio,
     closeSplit,
     changeSecondaryView,
   }

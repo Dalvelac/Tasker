@@ -148,7 +148,11 @@ export function DashboardView({
             <h3 className="card-title">Today</h3>
             <div className="task-list">
               {todayTasks.length === 0 ? (
-                <EmptyState title="No tasks today" detail="Add something for today or pull one from Unscheduled." />
+                <EmptyState
+                  title="No tasks scheduled for today"
+                  detail="Capture a task or schedule one from Unscheduled."
+                  hint="Press c for quick add · g n for Unscheduled"
+                />
               ) : (
                 todayTasks.map((task) => (
                   <TaskCard
@@ -239,9 +243,8 @@ export function DashboardView({
     <section className="view">
       <div className="view-header">
         <div>
-          <p className="view-eyebrow">Dashboard</p>
-          <h2 className="view-title">Personal operating system</h2>
-          <p className="view-description">Momentum, completion history and the tasks that need attention.</p>
+          <h2 className="view-title">Dashboard</h2>
+          <p className="view-description">Today&apos;s queue, completion history, and active workload.</p>
         </div>
       </div>
 

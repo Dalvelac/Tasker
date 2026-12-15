@@ -34,7 +34,11 @@ export function InboxView({ sections, tasks, selectedIds, onToggleSelect, onCrea
           <h3 className="card-title">Inbox tasks</h3>
           <div className="task-list">
             {inboxTasks.length === 0 ? (
-              <EmptyState title="Inbox is empty" detail="Capture loose tasks here before organizing them." />
+              <EmptyState
+                title="Inbox is empty"
+                detail="Capture unfiled tasks here before triaging them into sections."
+                hint="Press c for quick add · Ctrl+K for Command Palette"
+              />
             ) : (
               inboxTasks.map((task) => (
                 <TaskCard
