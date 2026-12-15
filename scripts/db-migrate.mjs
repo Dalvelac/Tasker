@@ -23,6 +23,199 @@ function sqlString(value) {
   return `'${String(value).replace(/'/g, "''")}'`
 }
 
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`
+}
+
+function normalizeWhereClause(sql) {
+  if (typeof sql !== 'string') return ''
+  const match = /\bwhere\b([\s\S]+)$/i.exec(sql)
+  if (!match) return ''
+  return match[1].replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function extractSchemaDescriptor(db) {
+  const tables = new Map()
+  const tableRows = db
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;")
+    .all()
+
+  for (const row of tableRows) {
+    const tableName = String(row.name)
+    const colRows = db.prepare(`PRAGMA table_info(${quoteIdent(tableName)});`).all()
+    const columnNames = new Set(colRows.map((c) => String(c.name)))
+    const pkColumns = colRows
+      .filter((c) => Number(c.pk) > 0)
+      .sort((a, b) => Number(a.pk) - Number(b.pk))
+      .map((c) => String(c.name))
+
+    const fkRaw = db.prepare(`PRAGMA foreign_key_list(${quoteIdent(tableName)});`).all()
+    const fkById = new Map()
+    for (const fk of fkRaw) {
+      const id = Number(fk.id)
+      const group = fkById.get(id) ?? []
+      group.push(fk)
+      fkById.set(id, group)
+    }
+    const foreignKeys = []
+    for (const group of fkById.values()) {
+      group.sort((a, b) => Number(a.seq) - Number(b.seq))
+      foreignKeys.push({
+        from: group.map((g) => String(g.from)),
+        table: String(group[0].table),
+        to: group.map((g) => String(g.to)),
+        on_delete: String(group[0].on_delete || 'NO ACTION').toUpperCase(),
+      })
+    }
+
+    const indexList = db.prepare(`PRAGMA index_list(${quoteIdent(tableName)});`).all()
+    const indexes = indexList.map((idx) => {
+      const idxName = String(idx.name)
+      const cols = db
+        .prepare(`PRAGMA index_info(${quoteIdent(idxName)});`)
+        .all()
+        .sort((a, b) => Number(a.seqno) - Number(b.seqno))
+        .map((c) => String(c.name))
+      const partial = Number(idx.partial) === 1
+      let whereSql = ''
+      if (partial) {
+        const sqlRow = db
+          .prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?;")
+          .get(idxName)
+        whereSql = normalizeWhereClause(sqlRow?.sql)
+      }
+      return {
+        name: idxName,
+        unique: Number(idx.unique) === 1,
+        origin: String(idx.origin),
+        partial,
+        cols,
+        whereSql,
+      }
+    })
+
+    tables.set(tableName, {
+      name: tableName,
+      columnNames,
+      pkColumns,
+      foreignKeys,
+      indexes,
+    })
+  }
+
+  return tables
+}
+
+const canonicalDescriptorCache = new Map()
+
+function getCanonicalSchemaDescriptor(schema = schemaFile) {
+  const sql = readFileSync(schema, 'utf8')
+  const cached = canonicalDescriptorCache.get(sql)
+  if (cached) return cached
+  const refDb = new DatabaseSync(':memory:')
+  try {
+    refDb.exec(sql)
+    const descriptor = extractSchemaDescriptor(refDb)
+    canonicalDescriptorCache.set(sql, descriptor)
+    return descriptor
+  } finally {
+    refDb.close()
+  }
+}
+
+export function verifyCanonicalSchema(db, { schema = schemaFile } = {}) {
+  const expected = getCanonicalSchemaDescriptor(schema)
+  const actual = extractSchemaDescriptor(db)
+  const issues = []
+
+  const leftoverTemp = ['tasks_next', 'task_tags_next', 'task_sequence_backup'].filter((t) =>
+    actual.has(t),
+  )
+  if (leftoverTemp.length > 0) {
+    issues.push(`Incomplete migration temporary table(s) present: ${leftoverTemp.join(', ')}.`)
+  }
+
+  for (const [tableName, ref] of expected.entries()) {
+    const act = actual.get(tableName)
+    if (!act) {
+      issues.push(`Missing required table "${tableName}".`)
+      continue
+    }
+
+    const missingCols = [...ref.columnNames].filter((col) => !act.columnNames.has(col))
+    if (missingCols.length > 0) {
+      issues.push(`Table "${tableName}" is missing required column(s): ${missingCols.join(', ')}.`)
+    }
+
+    if (JSON.stringify(ref.pkColumns) !== JSON.stringify(act.pkColumns)) {
+      issues.push(
+        `Table "${tableName}" primary key mismatch: expected (${ref.pkColumns.join(', ')}), found (${act.pkColumns.join(', ') || 'none'}).`,
+      )
+    }
+
+    const actFkKeys = new Set(
+      act.foreignKeys.map(
+        (fk) => `${fk.from.join(',')}->${fk.table.toLowerCase()}(${fk.to.join(',')})[${fk.on_delete}]`,
+      ),
+    )
+    for (const fk of ref.foreignKeys) {
+      const key = `${fk.from.join(',')}->${fk.table.toLowerCase()}(${fk.to.join(',')})[${fk.on_delete}]`
+      if (!actFkKeys.has(key)) {
+        issues.push(
+          `Table "${tableName}" is missing required foreign key: (${fk.from.join(', ')}) -> ${fk.table}(${fk.to.join(', ')}) ON DELETE ${fk.on_delete}.`,
+        )
+      }
+    }
+
+    const actUniqueKeys = new Set(
+      act.indexes
+        .filter((idx) => idx.unique)
+        .map((idx) => JSON.stringify({ cols: idx.cols, partial: idx.partial, whereSql: idx.whereSql })),
+    )
+    for (const refIdx of ref.indexes.filter((idx) => idx.unique)) {
+      const uKey = JSON.stringify({
+        cols: refIdx.cols,
+        partial: refIdx.partial,
+        whereSql: refIdx.whereSql,
+      })
+      if (!actUniqueKeys.has(uKey)) {
+        issues.push(
+          `Table "${tableName}" is missing required UNIQUE constraint on (${refIdx.cols.join(', ')})${refIdx.partial ? ` WHERE ${refIdx.whereSql}` : ''}.`,
+        )
+      }
+    }
+
+    const actNamedByName = new Map(
+      act.indexes.filter((idx) => idx.origin === 'c').map((idx) => [idx.name, idx]),
+    )
+    for (const refIdx of ref.indexes.filter((idx) => idx.origin === 'c')) {
+      const found = actNamedByName.get(refIdx.name)
+      if (!found) {
+        issues.push(
+          `Table "${tableName}" is missing required index "${refIdx.name}" on (${refIdx.cols.join(', ')}).`,
+        )
+        continue
+      }
+      if (
+        found.unique !== refIdx.unique ||
+        found.partial !== refIdx.partial ||
+        JSON.stringify(found.cols) !== JSON.stringify(refIdx.cols) ||
+        found.whereSql !== refIdx.whereSql
+      ) {
+        issues.push(
+          `Table "${tableName}" index "${refIdx.name}" does not match expected definition on (${refIdx.cols.join(', ')}).`,
+        )
+      }
+    }
+  }
+
+  if (issues.length > 0) {
+    throw new Error(
+      `Database schema validation failed (incomplete or incompatible schema):\n  - ${issues.join('\n  - ')}`,
+    )
+  }
+}
+
 function countPresent(set, required) {
   let present = 0
   for (const item of required) {
@@ -233,6 +426,9 @@ export function createSqliteExecutor(db) {
     checkForeignKeys() {
       return db.prepare('PRAGMA foreign_key_check;').all()
     },
+    verifySchema(schema = schemaFile) {
+      verifyCanonicalSchema(db, { schema })
+    },
   }
 }
 
@@ -302,6 +498,7 @@ export function runMigrationPlan(
     if (fkIssues.length > 0) {
       throw new Error(`Foreign key integrity check failed after initialization: ${JSON.stringify(fkIssues.slice(0, 5))}`)
     }
+    executor.verifySchema?.(schema)
     log(`Initialized database with schema.sql (${migrations.length} migrations recorded).`)
     return { fresh: true, applied: [], backfilled: [], recorded: [...migrations] }
   }
@@ -324,6 +521,7 @@ export function runMigrationPlan(
   }
 
   if (plan.pending.length === 0) {
+    executor.verifySchema?.(schema)
     log('Database is up to date (no pending migrations).')
     return {
       fresh: false,
@@ -350,6 +548,7 @@ export function runMigrationPlan(
   if (fkIssues.length > 0) {
     throw new Error(`Foreign key integrity check failed after migration: ${JSON.stringify(fkIssues.slice(0, 5))}`)
   }
+  executor.verifySchema?.(schema)
 
   log(`Applied ${applied.length} migration(s): ${applied.join(', ')}`)
   return {

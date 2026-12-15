@@ -12,7 +12,11 @@ import {
   runMigrationPlan,
 } from '../../scripts/db-migrate.mjs'
 import { restoreLocal } from '../../scripts/db-restore.mjs'
-import { findLocalD1Sqlite } from '../../scripts/lib.mjs'
+import {
+  acquireProcessLock,
+  findLocalD1Sqlite,
+  processLockPathForDir,
+} from '../../scripts/lib.mjs'
 import { readProjectFile } from './support/functionHarness.ts'
 
 function makeTempPersist(t: { after: (fn: () => void) => void }) {
@@ -236,4 +240,141 @@ test('migration runner handles fresh DB, untracked schema.sql DB, legacy upgrade
     () => migrateDatabase(partialDb, { quiet: true }),
     /partially applied migration state/i,
   )
+})
+
+test('restore refuses live WAL database connections without losing acknowledged writes', (t) => {
+  const { root, d1Dir, backupsDir } = makeTempPersist(t)
+  const sqliteFile = join(d1Dir, 'active.sqlite')
+  const active = new DatabaseSync(sqliteFile)
+  active.exec('PRAGMA journal_mode = WAL;')
+  active.exec(readProjectFile('schema.sql'))
+  active.exec("INSERT INTO tasks(title) VALUES ('original')")
+
+  try {
+    const backup = backupLocal({ persistDir: root, outDir: backupsDir })
+    active.exec("INSERT INTO tasks(title) VALUES ('before restore')")
+
+    assert.throws(
+      () => restoreLocal(backup.sqliteOut, { persistDir: root, outDir: backupsDir }),
+      /active connections|database is locked/i,
+    )
+
+    // Active connection must remain usable and subsequent writes must survive reopen.
+    active.exec("INSERT INTO tasks(title) VALUES ('after restore')")
+  } finally {
+    active.close()
+  }
+
+  const reopened = new DatabaseSync(sqliteFile, { readOnly: true })
+  try {
+    const titles = reopened
+      .prepare('SELECT title FROM tasks ORDER BY id ASC')
+      .all()
+      .map((row) => String(row.title))
+    assert.deepEqual(titles, ['original', 'before restore', 'after restore'])
+  } finally {
+    reopened.close()
+  }
+})
+
+test('restore coordinates with managed process lockfile and cleans stale dead-PID locks', (t) => {
+  const { root, d1Dir, backupsDir } = makeTempPersist(t)
+  const sqliteFile = join(d1Dir, 'active.sqlite')
+  const db = new DatabaseSync(sqliteFile)
+  db.exec(readProjectFile('schema.sql'))
+  db.exec("INSERT INTO tasks(title) VALUES ('v1')")
+  db.close()
+
+  const backup = backupLocal({ persistDir: root, outDir: backupsDir })
+
+  // Active lock held by current live PID blocks restore before touching DB.
+  const liveLock = acquireProcessLock(root, { role: 'dev-server', sqlitePath: sqliteFile })
+  try {
+    assert.throws(
+      () => restoreLocal(backup.sqliteOut, { persistDir: root, outDir: backupsDir }),
+      /dev-server.*running/i,
+    )
+  } finally {
+    liveLock.release()
+  }
+
+  // Stale lock referencing a dead PID is cleared automatically and restore proceeds.
+  writeFileSync(
+    processLockPathForDir(root),
+    JSON.stringify({ pid: 99999999, role: 'dev-server', sqlitePath: sqliteFile }),
+    'utf8',
+  )
+  const result = restoreLocal(backup.sqliteOut, { persistDir: root, outDir: backupsDir })
+  assert.equal(result.sqlitePath, sqliteFile)
+})
+
+test('restore verifies full SQLite schema independently of schema_migrations while preserving legacy upgrades', (t) => {
+  const { root, d1Dir, backupsDir } = makeTempPersist(t)
+  const sqliteFile = join(d1Dir, 'active.sqlite')
+  const active = new DatabaseSync(sqliteFile)
+  active.exec(readProjectFile('schema.sql'))
+  active.exec("INSERT INTO tasks(title) VALUES ('keep-active')")
+  active.close()
+
+  // 1. Missing required app column (tasks.notes) even though schema_migrations is complete
+  const missingColFile = join(root, 'missing-notes.sqlite')
+  const missingCol = new DatabaseSync(missingColFile)
+  missingCol.exec(readProjectFile('schema.sql'))
+  missingCol.exec('ALTER TABLE tasks DROP COLUMN notes;')
+  missingCol.close()
+  assert.throws(
+    () => restoreLocal(missingColFile, { persistDir: root, outDir: backupsDir }),
+    /missing required column.*notes/i,
+  )
+
+  // 2. Missing essential index even though tables/columns and schema_migrations look complete
+  const missingIdxFile = join(root, 'missing-index.sqlite')
+  const missingIdx = new DatabaseSync(missingIdxFile)
+  missingIdx.exec(readProjectFile('schema.sql'))
+  missingIdx.exec('DROP INDEX idx_tasks_section_source_path_key;')
+  missingIdx.close()
+  assert.throws(
+    () => restoreLocal(missingIdxFile, { persistDir: root, outDir: backupsDir }),
+    /idx_tasks_section_source_path_key/i,
+  )
+
+  // 3. Missing foreign key constraint on task_tags
+  const missingFkFile = join(root, 'missing-fk.sqlite')
+  const missingFk = new DatabaseSync(missingFkFile)
+  missingFk.exec(readProjectFile('schema.sql'))
+  missingFk.exec('DROP TABLE task_tags; CREATE TABLE task_tags (task_id INTEGER NOT NULL, tag_id INTEGER NOT NULL, PRIMARY KEY (task_id, tag_id));')
+  missingFk.close()
+  assert.throws(
+    () => restoreLocal(missingFkFile, { persistDir: root, outDir: backupsDir }),
+    /missing required foreign key/i,
+  )
+
+  // Active database must remain untouched after all rejected restores.
+  const stillIntact = new DatabaseSync(sqliteFile, { readOnly: true })
+  assert.equal(stillIntact.prepare('SELECT title FROM tasks').get()?.title, 'keep-active')
+  stillIntact.close()
+
+  // 4. Legitimate legacy 0001..0005 backup upgrades cleanly and passes full canonical schema verification
+  const legacyFile = join(root, 'legacy-0005.sqlite')
+  const legacy = new DatabaseSync(legacyFile)
+  for (const name of [
+    '0001_core_planner.sql',
+    '0002_plan_my_day.sql',
+    '0003_obsidian_source_path.sql',
+    '0004_obsidian_path_key.sql',
+    '0005_repair_obsidian_path_keys.sql',
+  ]) {
+    legacy.exec(readProjectFile(`migrations/${name}`))
+  }
+  legacy.exec("INSERT INTO tasks(id, title, section_id) VALUES (77, 'Legacy restored task', 1)")
+  legacy.close()
+
+  restoreLocal(legacyFile, { persistDir: root, outDir: backupsDir })
+  const afterLegacy = new DatabaseSync(sqliteFile, { readOnly: true })
+  try {
+    assert.equal(afterLegacy.prepare('SELECT title FROM tasks WHERE id = 77').get()?.title, 'Legacy restored task')
+    assert.deepEqual(afterLegacy.prepare('PRAGMA foreign_key_check').all(), [])
+  } finally {
+    afterLegacy.close()
+  }
 })

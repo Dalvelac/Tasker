@@ -2,8 +2,15 @@ import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:f
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { defaultPersistDir, findLocalD1Sqlite, parseFlagValue, rootDir } from './lib.mjs'
+import { listMigrationFiles, schemaFile, verifyCanonicalSchema } from './db-migrate.mjs'
 
 const requiredBackupTables = ['sections', 'tasks', 'tags', 'task_tags']
+const requiredBaselineColumns = {
+  sections: ['id', 'name', 'slug'],
+  tasks: ['id', 'title', 'notes', 'status', 'priority'],
+  tags: ['id', 'name'],
+  task_tags: ['task_id', 'tag_id'],
+}
 
 function timestamp() {
   const d = new Date()
@@ -24,7 +31,7 @@ function uniqueOutputPair(outDir, baseName) {
   }
 }
 
-export function verifySqliteSnapshot(db) {
+export function verifySqliteSnapshot(db, { strictSchema = false, schema = schemaFile } = {}) {
   const integrityRows = db.prepare('PRAGMA integrity_check;').all()
   const integrityOk =
     integrityRows.length === 1 && String(integrityRows[0]?.integrity_check ?? '').toLowerCase() === 'ok'
@@ -47,19 +54,40 @@ export function verifySqliteSnapshot(db) {
   if (missing.length > 0) {
     throw new Error(`Database snapshot is missing required table(s): ${missing.join(', ')}`)
   }
+
+  for (const [table, cols] of Object.entries(requiredBaselineColumns)) {
+    const present = new Set(db.prepare(`PRAGMA table_info("${table}");`).all().map((row) => String(row.name)))
+    const missingCols = cols.filter((col) => !present.has(col))
+    if (missingCols.length > 0) {
+      throw new Error(
+        `Database snapshot schema is incomplete: table "${table}" is missing required column(s): ${missingCols.join(', ')}.`,
+      )
+    }
+  }
+
+  let claimsLatestSchema = false
+  if (!strictSchema && tables.has('schema_migrations')) {
+    const allMigrations = listMigrationFiles()
+    const recorded = new Set(
+      db
+        .prepare('SELECT name FROM schema_migrations;')
+        .all()
+        .map((row) => String(row.name)),
+    )
+    claimsLatestSchema = allMigrations.length > 0 && allMigrations.every((name) => recorded.has(name))
+  }
+
+  if (strictSchema || claimsLatestSchema) {
+    verifyCanonicalSchema(db, { schema })
+  }
+
   return tables
 }
 
-export function backupLocal({
-  persistDir = defaultPersistDir,
-  outDir = join(rootDir, 'backups'),
-  label = '',
-  sqliteFile = null,
-} = {}) {
-  const sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
-  if (!sqlitePath) {
-    throw new Error(`No local D1 database found under ${persistDir}. Run \`npm run setup\` first.`)
-  }
+export function createBackupFromOpenDb(
+  sourceDb,
+  { outDir = join(rootDir, 'backups'), label = '', strictSchema = false } = {},
+) {
   mkdirSync(outDir, { recursive: true })
   const suffix = label ? `-${label}` : ''
   const baseName = `tasker-backup-${timestamp()}${suffix}`
@@ -71,19 +99,13 @@ export function backupLocal({
   try {
     // Use SQLite VACUUM INTO to create a consistent, self-contained snapshot
     // that includes all committed WAL changes even while readers hold older snapshots.
-    const sourceDb = new DatabaseSync(sqlitePath, { readOnly: true })
-    try {
-      sourceDb.exec('PRAGMA busy_timeout = 5000;')
-      sourceDb.prepare('VACUUM INTO ?').run(sqliteTmp)
-    } finally {
-      sourceDb.close()
-    }
+    sourceDb.prepare('VACUUM INTO ?').run(sqliteTmp)
 
-    // Verify integrity, foreign keys, and generate JSON strictly from the same snapshot.
+    // Verify integrity, foreign keys, schema, and generate JSON strictly from the same snapshot.
     const snapshotDb = new DatabaseSync(sqliteTmp, { readOnly: true })
     let payload
     try {
-      const tables = verifySqliteSnapshot(snapshotDb)
+      const tables = verifySqliteSnapshot(snapshotDb, { strictSchema })
       const sections = snapshotDb.prepare('SELECT * FROM sections ORDER BY id ASC').all()
       const tasks = snapshotDb.prepare('SELECT * FROM tasks ORDER BY id ASC').all()
       const tags = snapshotDb.prepare('SELECT * FROM tags ORDER BY id ASC').all()
@@ -125,6 +147,25 @@ export function backupLocal({
     rmSync(sqliteTmp, { force: true })
     rmSync(jsonTmp, { force: true })
     throw cause
+  }
+}
+
+export function backupLocal({
+  persistDir = defaultPersistDir,
+  outDir = join(rootDir, 'backups'),
+  label = '',
+  sqliteFile = null,
+} = {}) {
+  const sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
+  if (!sqlitePath) {
+    throw new Error(`No local D1 database found under ${persistDir}. Run \`npm run setup\` first.`)
+  }
+  const sourceDb = new DatabaseSync(sqlitePath, { readOnly: true })
+  try {
+    sourceDb.exec('PRAGMA busy_timeout = 5000;')
+    return createBackupFromOpenDb(sourceDb, { outDir, label })
+  } finally {
+    sourceDb.close()
   }
 }
 

@@ -1,10 +1,17 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { defaultPersistDir, findLocalD1Sqlite, parseFlagValue } from './lib.mjs'
-import { backupLocal, verifySqliteSnapshot } from './db-backup.mjs'
-import { migrateDatabase, migrateLocal, schemaFile } from './db-migrate.mjs'
+import {
+  acquireProcessLock,
+  assertNoActiveProcessLock,
+  defaultPersistDir,
+  findLocalD1Sqlite,
+  inferPersistDirFromSqlite,
+  parseFlagValue,
+} from './lib.mjs'
+import { createBackupFromOpenDb, verifySqliteSnapshot } from './db-backup.mjs'
+import { migrateDatabase, migrateLocal, schemaFile, verifyCanonicalSchema } from './db-migrate.mjs'
 
 const requiredJsonTables = ['sections', 'tasks', 'tags', 'task_tags']
 
@@ -120,7 +127,7 @@ function buildStagedJsonDatabase(stagedPath, validatedPath, jsonPath) {
       db.exec('PRAGMA foreign_keys = ON;')
     }
 
-    verifySqliteSnapshot(db)
+    verifySqliteSnapshot(db, { strictSchema: true })
     db.prepare('VACUUM INTO ?').run(validatedPath)
   } finally {
     db.close()
@@ -149,11 +156,168 @@ function buildStagedSqliteDatabase(stagedPath, validatedPath, sourcePath) {
     }
 
     migrateDatabase(db, { quiet: true })
-    verifySqliteSnapshot(db)
+    verifySqliteSnapshot(db, { strictSchema: true })
     db.prepare('VACUUM INTO ?').run(validatedPath)
   } finally {
     db.close()
   }
+}
+
+function quoteIdent(name) {
+  return `"${String(name).replace(/"/g, '""')}"`
+}
+
+function isSqliteBusyError(cause) {
+  if (!cause || typeof cause !== 'object') return false
+  if (cause.errcode === 5 || cause.errcode === 6) return true
+  const msg = String(cause.message ?? '')
+  return /database is locked|database is busy|sqlite_busy|sqlite_locked/i.test(msg)
+}
+
+function openExclusiveTargetDb(sqlitePath) {
+  const db = new DatabaseSync(sqlitePath)
+  try {
+    db.exec('PRAGMA busy_timeout = 0;')
+    const origJournalMode = String(db.prepare('PRAGMA journal_mode;').get()?.journal_mode ?? 'delete').toLowerCase()
+    db.exec('PRAGMA locking_mode = EXCLUSIVE;')
+    db.exec('BEGIN EXCLUSIVE;')
+    db.exec('COMMIT;')
+    return { db, origJournalMode }
+  } catch (cause) {
+    try {
+      db.close()
+    } catch {
+      // Ignore close error after failed exclusive lock acquisition.
+    }
+    if (isSqliteBusyError(cause)) {
+      throw new Error(
+        `Cannot restore database while active connections are open (${sqlitePath}): database is locked. Stop Tasker and close all open database connections before restoring.`,
+        { cause },
+      )
+    }
+    throw cause
+  }
+}
+
+function applyValidatedDatabaseInPlace(targetDb, validatedPath, { origJournalMode, schema = schemaFile }) {
+  const schemaSql = readFileSync(schema, 'utf8')
+  targetDb.exec('PRAGMA foreign_keys = OFF;')
+  targetDb.prepare('ATTACH DATABASE ? AS restore_src').run(validatedPath)
+
+  let inTx = false
+  try {
+    targetDb.exec('BEGIN EXCLUSIVE;')
+    inTx = true
+
+    // Drop existing Tasker objects in main (preserving internal sqlite_* and Cloudflare _cf_* tables).
+    const existingViews = targetDb
+      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'view' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
+      .all()
+      .map((r) => String(r.name))
+    for (const view of existingViews) {
+      targetDb.exec(`DROP VIEW main.${quoteIdent(view)};`)
+    }
+
+    const existingTriggers = targetDb
+      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
+      .all()
+      .map((r) => String(r.name))
+    for (const trigger of existingTriggers) {
+      targetDb.exec(`DROP TRIGGER main.${quoteIdent(trigger)};`)
+    }
+
+    const existingTables = targetDb
+      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
+      .all()
+      .map((r) => String(r.name))
+    for (const table of existingTables) {
+      targetDb.exec(`DROP TABLE main.${quoteIdent(table)};`)
+    }
+
+    // Recreate canonical schema in main and clear default seed rows.
+    targetDb.exec(schemaSql)
+    const canonicalTables = targetDb
+      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
+      .all()
+      .map((r) => String(r.name))
+    for (const table of canonicalTables) {
+      targetDb.exec(`DELETE FROM main.${quoteIdent(table)};`)
+    }
+
+    // Copy every canonical table present in the validated snapshot.
+    const srcTables = new Set(
+      targetDb
+        .prepare("SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';")
+        .all()
+        .map((r) => String(r.name)),
+    )
+    for (const table of canonicalTables) {
+      if (!srcTables.has(table)) continue
+      const destCols = new Set(
+        targetDb
+          .prepare(`PRAGMA main.table_info(${quoteIdent(table)});`)
+          .all()
+          .map((c) => String(c.name)),
+      )
+      const sharedCols = targetDb
+        .prepare(`PRAGMA restore_src.table_info(${quoteIdent(table)});`)
+        .all()
+        .map((c) => String(c.name))
+        .filter((col) => destCols.has(col))
+      if (sharedCols.length === 0) continue
+      const quoted = sharedCols.map(quoteIdent).join(', ')
+      targetDb.exec(
+        `INSERT INTO main.${quoteIdent(table)} (${quoted}) SELECT ${quoted} FROM restore_src.${quoteIdent(table)};`,
+      )
+    }
+
+    // Preserve AUTOINCREMENT sequence counters from the validated snapshot.
+    const hasMainSeq = Boolean(
+      targetDb.prepare("SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence';").get(),
+    )
+    const hasSrcSeq = Boolean(
+      targetDb
+        .prepare("SELECT 1 FROM restore_src.sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence';")
+        .get(),
+    )
+    if (hasMainSeq && hasSrcSeq) {
+      targetDb.exec('DELETE FROM main.sqlite_sequence;')
+      targetDb.exec(
+        'INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM restore_src.sqlite_sequence;',
+      )
+    }
+
+    const fkIssues = targetDb.prepare('PRAGMA main.foreign_key_check;').all()
+    if (fkIssues.length > 0) {
+      throw new Error(`Foreign key integrity check failed during restore: ${JSON.stringify(fkIssues.slice(0, 5))}`)
+    }
+    verifyCanonicalSchema(targetDb, { schema })
+
+    targetDb.exec('COMMIT;')
+    inTx = false
+  } catch (cause) {
+    if (inTx) {
+      try {
+        targetDb.exec('ROLLBACK;')
+      } catch {
+        // Ignore rollback failure if SQLite already aborted the transaction.
+      }
+    }
+    throw cause
+  } finally {
+    try {
+      targetDb.exec('DETACH DATABASE restore_src;')
+    } catch {
+      // Ignore detach error if already detached.
+    }
+    targetDb.exec('PRAGMA foreign_keys = ON;')
+  }
+
+  if (origJournalMode === 'wal') {
+    targetDb.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+  }
+  targetDb.exec('PRAGMA locking_mode = NORMAL;')
+  targetDb.prepare('SELECT 1;').get()
 }
 
 export function restoreLocal(
@@ -172,11 +336,20 @@ export function restoreLocal(
 
   // Resolve target database first (rejects ambiguous multi-DB directories before doing any work).
   let sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
+  const effectivePersistDir = sqliteFile ? inferPersistDirFromSqlite(sqlitePath) : persistDir
 
-  // Stage, migrate, and verify the replacement completely BEFORE modifying the active database.
+  // Refuse immediately if the dev server or another managed Tasker process owns this database.
+  assertNoActiveProcessLock({
+    persistDir: effectivePersistDir,
+    sqlitePath,
+    action: 'restore database',
+  })
+
+  // Stage, migrate, and verify the replacement completely BEFORE acquiring write locks or touching active DB.
   const stagingDir = mkdtempSync(join(tmpdir(), 'tasker-restore-stage-'))
   const stagedPath = join(stagingDir, 'staged.sqlite')
   const validatedPath = join(stagingDir, 'validated.sqlite')
+  let processLock = null
   try {
     if (ext === '.sqlite' || ext === '.db') {
       buildStagedSqliteDatabase(stagedPath, validatedPath, source)
@@ -184,35 +357,35 @@ export function restoreLocal(
       buildStagedJsonDatabase(stagedPath, validatedPath, source)
     }
 
+    const lockDir = effectivePersistDir ?? (sqlitePath ? dirname(sqlitePath) : persistDir)
+    processLock = acquireProcessLock(lockDir, { role: 'db-restore', sqlitePath })
+
     let safetyBackup = null
+    const hadExistingDb = Boolean(sqlitePath)
     if (!sqlitePath) {
       sqlitePath = migrateLocal({ persistDir, quiet: true, sqliteFile }).sqlitePath
-    } else {
-      safetyBackup = backupLocal({
-        persistDir,
-        sqliteFile: sqlitePath,
-        ...(outDir ? { outDir } : {}),
-        label: 'pre-restore',
-      })
-      console.log(`Created safety backup before restoring: ${safetyBackup.jsonOut}`)
     }
 
-    // Copy validated DB into target directory and atomically swap into place.
-    const swapTmp = join(dirname(sqlitePath), `.restore-swap.${process.pid}-${Date.now()}.tmp-sqlite`)
+    // Acquire an exclusive SQLite lock so live WAL/active connections are refused safely
+    // without ever unlinking active WAL/SHM files or replacing the database inode.
+    const { db: targetDb, origJournalMode } = openExclusiveTargetDb(sqlitePath)
     try {
-      copyFileSync(validatedPath, swapTmp)
-      for (const sidecar of [`${sqlitePath}-wal`, `${sqlitePath}-shm`]) {
-        rmSync(sidecar, { force: true })
+      if (hadExistingDb) {
+        safetyBackup = createBackupFromOpenDb(targetDb, {
+          ...(outDir ? { outDir } : {}),
+          label: 'pre-restore',
+        })
+        console.log(`Created safety backup before restoring: ${safetyBackup.jsonOut}`)
       }
-      renameSync(swapTmp, sqlitePath)
-    } catch (cause) {
-      rmSync(swapTmp, { force: true })
-      throw cause
+      applyValidatedDatabaseInPlace(targetDb, validatedPath, { origJournalMode })
+    } finally {
+      targetDb.close()
     }
 
     console.log(`Restored database successfully from ${source}.`)
     return { sqlitePath, safetyBackup }
   } finally {
+    processLock?.release()
     rmSync(stagingDir, { recursive: true, force: true })
   }
 }

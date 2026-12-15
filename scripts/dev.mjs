@@ -3,6 +3,8 @@ import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  acquireProcessLock,
+  assertNoActiveProcessLock,
   checkEnvironment,
   defaultPersistDir,
   parseFlagValue,
@@ -30,9 +32,20 @@ if (!existsSync(wranglerBin)) {
   process.exit(1)
 }
 
+// Coordinate exclusive access to persistDir before running migrations or launching servers
+let devLock = null
+try {
+  assertNoActiveProcessLock({ persistDir, action: 'start Tasker dev server' })
+} catch (cause) {
+  console.error('[db] Startup blocked:', cause instanceof Error ? cause.message : cause)
+  process.exit(1)
+}
+
 // Auto-initialize / apply any pending migrations before launching servers
+let migratedSqlitePath = null
 try {
   const migration = migrateLocal({ persistDir, quiet: false })
+  migratedSqlitePath = migration.sqlitePath ?? null
   if (migration.applied.length > 0) {
     console.log(`[db] Applied ${migration.applied.length} pending migration(s).`)
   }
@@ -40,6 +53,22 @@ try {
   console.error('[db] Automatic migration failed:', cause instanceof Error ? cause.message : cause)
   process.exit(1)
 }
+
+try {
+  devLock = acquireProcessLock(persistDir, {
+    role: 'dev-server',
+    apiPort,
+    webPort,
+    sqlitePath: migratedSqlitePath,
+  })
+} catch (cause) {
+  console.error('[db] Could not lock persistence directory:', cause instanceof Error ? cause.message : cause)
+  process.exit(1)
+}
+
+process.on('exit', () => {
+  devLock?.release()
+})
 
 function pipePrefixed(stream, prefix, target) {
   let buffer = ''
@@ -59,12 +88,29 @@ let shuttingDown = false
 function shutdown(code = 0) {
   if (shuttingDown) return
   shuttingDown = true
-  for (const child of children) {
-    if (child.exitCode === null && !child.signalCode) {
-      child.kill('SIGTERM')
-    }
+  const alive = children.filter((child) => child.exitCode === null && !child.signalCode)
+  if (alive.length === 0) {
+    devLock?.release()
+    process.exit(code)
+    return
   }
-  setTimeout(() => process.exit(code), 300).unref()
+  let remaining = alive.length
+  const finish = () => {
+    devLock?.release()
+    process.exit(code)
+  }
+  const timer = setTimeout(finish, 1500)
+  timer.unref()
+  for (const child of alive) {
+    child.once('exit', () => {
+      remaining -= 1
+      if (remaining <= 0) {
+        clearTimeout(timer)
+        finish()
+      }
+    })
+    child.kill('SIGTERM')
+  }
 }
 
 process.on('SIGINT', () => shutdown(0))
