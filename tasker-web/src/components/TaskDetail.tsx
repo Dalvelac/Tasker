@@ -1,5 +1,6 @@
 import { useCallback } from 'react'
-import { getTask } from '../features/tasks/api'
+import { TagEditor } from './TagEditor'
+import { getTask, type Mutation } from '../features/tasks/api'
 import { useResource } from '../lib/useResource'
 import { TaskCard } from './TaskCard'
 import { Dialog } from './Dialog'
@@ -7,9 +8,10 @@ import { Dialog } from './Dialog'
 type Props = Omit<React.ComponentProps<typeof TaskCard>, 'task'> & {
   id: number
   revision?: number
+  onTagChange: (result: Mutation) => Promise<void>
   onClose: () => void
 }
-export function TaskDetail({ id, revision, onClose, ...actions }: Props) {
+export function TaskDetail({ id, revision, onClose, onTagChange, ...actions }: Props) {
   const load = useCallback(() => getTask(id), [id])
   const data = useResource(load)
   const record = data.value
@@ -49,6 +51,9 @@ export function TaskDetail({ id, revision, onClose, ...actions }: Props) {
       ) : (
         !data.error && <p role="status">Loading task…</p>
       )}
+      {record && record.kind !== 'note' && <TagEditor task={record} onChanged={async result => {
+        await Promise.all([onTagChange(result), data.refresh()])
+      }} />}
       {record && revision !== undefined && record.revision !== revision && (
         <button className="button" onClick={data.refresh}>
           Load latest version

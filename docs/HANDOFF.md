@@ -25,3 +25,8 @@ The full Chromium regression run passed 44/44.
 
 ed652c0 completed triage. The layout manager uses explicit snapshots in version 1 configuration. Alt+W manages them, Alt+[ and Alt+] switch, and palette search matches layout names. Settings export/import includes snapshots. Planner and Calendar store filters in per-pane route parameters. The active layout restores at root, with explicit links taking precedence. Switches use the existing navigation guard, clear both selections, and refocus the saved pane. Hidden sections here affect only sidebar visibility, independent of global database flags. No migration needed. Inspected Chromium capture and tested 375px layout management, startup, switching, filters and deep links. 92 unit/API tests, lint and build passed. Next extend smart views and reusable tag editing.
 The full Chromium regression run passed 46/46.
+
+## Tags and Smart Views
+
+4c0123c completed layouts. Task details now support adding, reusing and removing tags with optional color on creation. Smart Views combine all required tag names, one or more sections (including Inbox), statuses, dates, priority, duration, note link and keyword. Alt+G cycles filters. Overrides work through the registry. The normal planner startup is unchanged. Explicit history statuses also load matching summaries, so a large archive costs more to open. No schema change. 93 unit/API checks, build, lint and targeted tag/filter browser workflow passed. Examined the filter editor capture. Next extend the existing Pomodoro timer and session storage.
+The full Chromium regression run passed 47/47. The follow-up deterministic overdue-date fix passed its focused test and lint.

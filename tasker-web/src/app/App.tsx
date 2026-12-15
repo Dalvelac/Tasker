@@ -116,7 +116,16 @@ export default function App() {
   const rememberRef = useRef<(result: Mutation, label: string) => void>(() => {})
   const removeSelectionRef = useRef<(id: number) => void>(() => {})
 
+  const smartStatuses = (id: string | null | undefined) =>
+    (config.smartWorkspaces.find(w => w.id === id) ?? config.smartWorkspaces[0])?.filters.statuses ?? []
+  const requestedStatuses = [
+    ...(view === 'smart' ? smartStatuses(params.get('id')) : []),
+    ...(config.workspace.splitEnabled && config.workspace.secondaryView === 'smart'
+      ? smartStatuses(config.workspace.secondaryParams.id) : []),
+  ]
   const mutations = useTaskMutations({
+    includeHistory: requestedStatuses.includes('done'),
+    includeCancelled: requestedStatuses.includes('cancelled'),
     view,
     params,
     today,
@@ -346,6 +355,7 @@ export default function App() {
             workspace={ws}
             allWorkspaces={config.smartWorkspaces}
             {...common}
+            tasks={tasks}
             onSelectWorkspace={(id) => changeParams({ id })}
             onSaveWorkspace={saveSmartWorkspace}
             onDeleteWorkspace={(id) => {
@@ -599,6 +609,10 @@ export default function App() {
           key={detail}
           id={detail}
           revision={mutations.find(detail)?.revision}
+          onTagChange={async result => {
+            undoStack.remember(result, 'tag change')
+            await mutations.refreshPlanner()
+          }}
           sections={sections}
           onUpdate={actions.onUpdateTask}
           onToggle={actions.onToggleTask}

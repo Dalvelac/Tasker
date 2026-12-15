@@ -299,6 +299,13 @@ export function useKeyboardController({
         case 'nav.settings':
           openView('settings')
           return
+        case 'smart.next': {
+          const views = config.smartWorkspaces
+          const index = view === 'smart' ? views.findIndex(ws => ws.id === params.get('id')) : -1
+          const next = views[(index + 1) % views.length]
+          navigate(viewUrl('smart', { id: next?.id ?? null }))
+          return
+        }
         case 'layout.manage':
           setOverlay('layouts')
           return
@@ -376,6 +383,7 @@ export function useKeyboardController({
       toggleSplit,
       toggleOrientation,
       focusActivePane,
+      config.smartWorkspaces,
       config.workspace.splitEnabled,
       resizeSplit,
       updateConfig,

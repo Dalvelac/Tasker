@@ -7,6 +7,7 @@ export type ActionId =
   | 'palette.open'
   | 'search.open'
   | 'shortcuts.help'
+  | 'smart.next'
   | 'layout.manage'
   | 'layout.next'
   | 'layout.previous'
@@ -70,6 +71,15 @@ export type ActionDefinition = {
 
 export const actionRegistry: ActionDefinition[] = [
   // Global
+  {
+    id: 'smart.next',
+    title: 'Next saved filter',
+    description: 'Cycle through Smart Views or create a new filter',
+    category: 'Workspace',
+    scope: 'workspace',
+    keywords: ['filter', 'smart', 'tag'],
+    bindings: { default: 'Alt+G', vim: 'Alt+G', i3: 'Alt+G' },
+  },
   {
     id: 'layout.manage',
     title: 'Manage workspace layouts',

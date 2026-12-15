@@ -1,7 +1,9 @@
+import { effectiveStatus, isActionable } from '../../../shared/planner.ts'
+import { taskTags } from '../tasks/tags.ts'
 import type { SmartWorkspace, SmartWorkspaceFilter } from '../config/types'
 import type { Task, TaskPriority } from '../tasks/types'
 import { getTaskDurationMinutes, sortTasks } from '../tasks/utils.ts'
-import { addDays, isBeforeToday, todayKey } from '../../lib/dates.ts'
+import { addDays, todayKey } from '../../lib/dates.ts'
 
 const priorityOrder: Record<TaskPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
 
@@ -10,7 +12,10 @@ export const MULTIPLE_SECTIONS_VALUE = '__multiple__'
 export type SmartWorkspaceFilterDraft = {
   dateWindow: NonNullable<SmartWorkspaceFilter['dateWindow']>
   priorities: TaskPriority[]
-  sectionSelection: string
+  sectionSelection?: string
+  sectionIds?: number[]
+  statuses?: Task['status'][]
+  tags?: string[]
   maxDurationMinutes: string
   query: string
   hasLinkedNote: boolean
@@ -29,7 +34,18 @@ export function buildUpdatedSmartFilters(
     delete next.priorities
   }
 
-  if (draft.sectionSelection === MULTIPLE_SECTIONS_VALUE) {
+  if (draft.statuses) {
+    if (draft.statuses.length) next.statuses = [...draft.statuses]
+    else delete next.statuses
+  }
+  if (draft.tags) {
+    if (draft.tags.length) next.tags = [...draft.tags]
+    else delete next.tags
+  }
+  if (draft.sectionIds) {
+    if (draft.sectionIds.length) next.sectionIds = [...draft.sectionIds]
+    else delete next.sectionIds
+  } else if (draft.sectionSelection === MULTIPLE_SECTIONS_VALUE) {
     if (baseFilters?.sectionIds?.length) {
       next.sectionIds = [...baseFilters.sectionIds]
     }
@@ -72,17 +88,21 @@ export function evaluateSmartWorkspace(tasks: Task[], ws: SmartWorkspace, today 
   const f = ws.filters
   const weekEnd = addDays(today, 6)
   const filtered = tasks.filter((task) => {
-    if (task.status === 'done' && !f.statuses?.includes('done')) return false
-    if (f.sectionIds?.length && (task.section_id === null || !f.sectionIds.includes(task.section_id))) return false
+    if (task.kind === 'note') return false
+    if (f.statuses?.length ? !f.statuses.includes(effectiveStatus(task, today)) : !isActionable(task, today)) return false
+    if (f.sectionIds?.length && !f.sectionIds.includes(task.section_id ?? -1)) return false
     if (f.priorities?.length && !f.priorities.includes(task.priority)) return false
-    if (f.statuses?.length && !f.statuses.includes(task.status)) return false
+    if (f.tags?.length) {
+      const names = new Set(taskTags(task).map(t => t.name))
+      if (!f.tags.every(tag => names.has(tag))) return false
+    }
     if (f.hasLinkedNote && !task.linked_note_id) return false
     if (f.maxDurationMinutes != null) {
       const mins = getTaskDurationMinutes(task)
       if (!mins || mins > f.maxDurationMinutes) return false
     }
     if (f.dateWindow && f.dateWindow !== 'all') {
-      if (f.dateWindow === 'overdue' && !isBeforeToday(task.date)) return false
+      if (f.dateWindow === 'overdue' && (!task.date || task.date >= today)) return false
       if (f.dateWindow === 'today' && task.date !== today) return false
       if (f.dateWindow === 'week' && (!task.date || task.date < today || task.date > weekEnd)) return false
       if (f.dateWindow === 'unscheduled' && task.date !== null) return false

@@ -1,13 +1,14 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { EmptyState } from '../components/EmptyState'
+import { listTags } from '../features/tasks/tags'
+import { useResource } from '../lib/useResource'
 import { TaskCard } from '../components/TaskCard'
 import type { SmartWorkspace, SmartWorkspaceFilter } from '../features/config/types'
 import type { Section } from '../features/sections/types'
-import type { Task, TaskInput, TaskPriority } from '../features/tasks/types'
+import type { Task, TaskInput, TaskPriority, TaskStatus } from '../features/tasks/types'
 import {
   buildUpdatedSmartFilters,
   evaluateSmartWorkspace,
-  MULTIPLE_SECTIONS_VALUE,
 } from '../features/workspaces/smartFilter'
 
 type SmartWorkspaceViewProps = {
@@ -23,6 +24,10 @@ type SmartWorkspaceViewProps = {
   onDeleteTask: (id: number, revision?: number) => Promise<void>
   onToggleTask: (id: number, seen?: Task) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
+}
+
+function toggle<T>(selected: T[], item: T) {
+  return selected.includes(item) ? selected.filter(value => value !== item) : [...selected, item]
 }
 
 export function SmartWorkspaceView({
@@ -46,7 +51,10 @@ export function SmartWorkspaceView({
   const [draftColor, setDraftColor] = useState('#38BDF8')
   const [draftDateWindow, setDraftDateWindow] = useState<NonNullable<SmartWorkspaceFilter['dateWindow']>>('all')
   const [draftPriorities, setDraftPriorities] = useState<TaskPriority[]>([])
-  const [draftSectionId, setDraftSectionId] = useState<string>('')
+  const [draftSections, setDraftSections] = useState<number[]>([])
+  const [draftTags, setDraftTags] = useState<string[]>([])
+  const [draftStatuses, setDraftStatuses] = useState<TaskStatus[]>([])
+  const tags = useResource(listTags, editing)
   const [draftMaxMins, setDraftMaxMins] = useState('')
   const [draftQuery, setDraftQuery] = useState('')
   const [draftHasLinkedNote, setDraftHasLinkedNote] = useState(false)
@@ -81,14 +89,9 @@ export function SmartWorkspaceView({
     setDraftColor(existing?.color ?? '#38BDF8')
     setDraftDateWindow(existing?.filters.dateWindow ?? 'all')
     setDraftPriorities(existing?.filters.priorities ?? [])
-    const existingSections = existing?.filters.sectionIds ?? []
-    setDraftSectionId(
-      existingSections.length > 1
-        ? MULTIPLE_SECTIONS_VALUE
-        : existingSections[0]
-          ? String(existingSections[0])
-          : '',
-    )
+    setDraftSections(existing?.filters.sectionIds ?? [])
+    setDraftStatuses(existing?.filters.statuses ?? [])
+    setDraftTags(existing?.filters.tags ?? [])
     setDraftMaxMins(existing?.filters.maxDurationMinutes ? String(existing.filters.maxDurationMinutes) : '')
     setDraftQuery(existing?.filters.query ?? '')
     setDraftHasLinkedNote(Boolean(existing?.filters.hasLinkedNote))
@@ -110,7 +113,9 @@ export function SmartWorkspaceView({
       filters: buildUpdatedSmartFilters(draftBaseFilters, {
         dateWindow: draftDateWindow,
         priorities: draftPriorities,
-        sectionSelection: draftSectionId,
+        sectionIds: draftSections,
+        statuses: draftStatuses,
+        tags: draftTags,
         maxDurationMinutes: draftMaxMins,
         query: draftQuery,
         hasLinkedNote: draftHasLinkedNote,
@@ -198,22 +203,6 @@ export function SmartWorkspaceView({
               </select>
             </label>
             <label className="form-label">
-              Section
-              <select className="select" value={draftSectionId} onChange={(e) => setDraftSectionId(e.target.value)}>
-                <option value="">All sections</option>
-                {(draftBaseFilters?.sectionIds?.length ?? 0) > 1 && (
-                  <option value={MULTIPLE_SECTIONS_VALUE}>
-                    Multiple sections ({draftBaseFilters!.sectionIds!.length} preserved)
-                  </option>
-                )}
-                {sections.map((s) => (
-                  <option key={s.id} value={String(s.id)}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="form-label">
               Max duration (minutes)
               <input
                 className="field"
@@ -234,6 +223,7 @@ export function SmartWorkspaceView({
                     key={p}
                     type="button"
                     className={`button ${draftPriorities.includes(p) ? 'button--primary' : ''}`}
+                    aria-pressed={draftPriorities.includes(p)}
                     onClick={() => togglePriority(p)}
                   >
                     {p}
@@ -260,11 +250,27 @@ export function SmartWorkspaceView({
               />
               <span>Only tasks linked to a Markdown note</span>
             </label>
-            {(draftBaseFilters?.statuses?.length ?? 0) > 0 && (
-              <p className="view-description">
-                Preserved status filter: {draftBaseFilters!.statuses!.join(', ')}
-              </p>
-            )}
+          </div>
+          <div className="filter-choices">
+            <strong>Sections</strong>
+            {[{ id: -1, name: 'Inbox' }, ...sections].map(s =>
+              <button type="button" className="button" key={s.id} aria-pressed={draftSections.includes(s.id)}
+                onClick={() => setDraftSections(toggle(draftSections, s.id))}>{s.name}</button>)}
+          </div>
+          <div className="filter-choices">
+            <strong>Status</strong>
+            {(['pending', 'in_progress', 'postponed', 'done', 'cancelled'] as TaskStatus[]).map(status =>
+              <button type="button" className="button" key={status} aria-pressed={draftStatuses.includes(status)}
+                onClick={() => setDraftStatuses(toggle(draftStatuses, status))}>{status.replace('_', ' ')}</button>)}
+          </div>
+          <div className="filter-choices">
+            <strong>All tags</strong>
+            {tags.error && <span role="alert">{tags.error}</span>}
+            {tags.value?.length === 0 && !draftTags.length && <span>Add tags in task details.</span>}
+            {[...new Set([...draftTags, ...(tags.value ?? []).map(t => t.name)])].map(name =>
+              <button type="button" className="button" key={name} aria-pressed={draftTags.includes(name)}
+                style={{ borderColor: tags.value?.find(t => t.name === name)?.color ?? undefined }}
+                onClick={() => setDraftTags(toggle(draftTags, name))}>#{name}</button>)}
           </div>
           <div className="form-grid form-grid--columns">
             <label className="form-label">

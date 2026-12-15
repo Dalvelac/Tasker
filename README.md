@@ -127,7 +127,7 @@ Tasker is intended to be deployed privately. The source code can remain public, 
 - **Customizable Dashboard** with reorderable/toggleable widgets (stats, heatmap, Today queue, quick capture, focus stats, section overview, and "What Next?").
 - **Today Command Center**, **Plan My Day**, **Stacked Planner**, **Calendar**, **Next 7 Days**, **Overdue**, **Inbox**, and **Unscheduled**.
 - **Section Workspaces**: dedicated per-section workspace view combining filtered tasks, quick capture, and section notes.
-- **Smart Workspaces**: user-defined saved filter views (by priority, status, section, date window, duration, sorting, and grouping).
+- **Smart Workspaces**: user-defined saved filter views (by priority, status, section, required tags, date window and duration, with sorting and grouping).
 - **Split-pane workspaces**: tile any two views side by side or stacked (`Alt+V`), flip orientation (`Alt+E`), switch active pane (`[` / `]`), and resize panes (`Alt+Shift+H` / `Alt+Shift+L`).
 - **Focus Timer** (Pomodoro work/break sessions linked to tasks).
 

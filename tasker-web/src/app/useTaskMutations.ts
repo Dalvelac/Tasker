@@ -42,6 +42,8 @@ type UseTaskMutationsOptions = {
   view: ViewId
   params: URLSearchParams
   today: string
+  includeHistory: boolean
+  includeCancelled: boolean
   needVault: boolean
   needStats: boolean
   activePane: ActivePane
@@ -75,6 +77,8 @@ export function useTaskMutations({
   view,
   params,
   today,
+  includeHistory,
+  includeCancelled,
   needVault,
   needStats,
   activePane,
@@ -82,7 +86,17 @@ export function useTaskMutations({
   onRemovedTaskId,
   remember,
 }: UseTaskMutationsOptions) {
-  const taskData = useResource(loadPlannerTasks)
+  const loadTasks = useCallback(async () => {
+    if (!includeHistory && !includeCancelled) return loadPlannerTasks()
+    // Only explicit saved filters need tasks outside the startup window.
+    const [active, completed, cancelled] = await Promise.all([
+      loadPlannerTasks(),
+      includeHistory ? listTasks({ kind: 'planner', summary: true, status: 'done' }) : [],
+      includeCancelled ? listTasks({ kind: 'planner', summary: true, status: 'cancelled' }) : [],
+    ])
+    return [...new Map([...active, ...completed, ...cancelled].map(task => [task.id, task])).values()]
+  }, [includeHistory, includeCancelled])
+  const taskData = useResource(loadTasks)
   const sectionData = useResource(listSections)
   const noteData = useResource(loadVaultNotes, needVault)
   const statsData = useResource(loadStatsOverview, needStats)

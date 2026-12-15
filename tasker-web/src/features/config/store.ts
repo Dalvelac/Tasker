@@ -332,6 +332,7 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
 
         const fIn = ws.filters as Record<string, unknown>
         const knownFilterKeys = new Set([
+          'tags',
           'sectionIds',
           'priorities',
           'statuses',
@@ -345,6 +346,11 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
           if (!knownFilterKeys.has(k) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
             filters[k] = v
           }
+        }
+        if (fIn.tags !== undefined) {
+          if (!Array.isArray(fIn.tags) || fIn.tags.some(t => typeof t !== 'string' || !t.trim() || t.length > 64)) {
+            errors.push('Saved filter tags must be non-empty names of up to 64 characters.')
+          } else filters.tags = [...new Set(fIn.tags.map(t => t.trim()))]
         }
         if (Array.isArray(fIn.sectionIds)) {
           filters.sectionIds = fIn.sectionIds.filter(

@@ -78,3 +78,9 @@ Use Alt+W to capture the current workspace. Alt+[ and Alt+] switch to the previo
 Open **Sidebar visibility** in the layout manager to choose views and sections. **Save layout** creates a snapshot. **Update** replaces a saved snapshot with the current workspace after confirmation. Switching discards temporary arrangement changes. Deleting a snapshot leaves the underlying tasks, sections and notes intact. Task detail dialogs, undo groups and bulk selections are temporary.
 
 The last active layout loads when opening Tasker without a route. Direct links still open their target. Up to 32 layouts are stored in the browser's version 1 configuration. Use Settings configuration export/import to move them. A layout references section and smart view IDs in that workspace and does not include their data.
+
+## Tags and saved filters
+
+Press Enter on a task to open details. Choose a reusable tag or enter a new name and color. The × button removes that tag from the current task. Tag names are case-sensitive. Undo from the planner after closing details. Triage can apply the same tags to multiple tasks.
+
+Alt+G cycles through saved Smart Views. Choose one by name in the sidebar or palette. **New smart view** and **Edit filter** combine any selected sections (including Inbox), any priorities, any selected statuses, all required tags, the date window, keyword, note link, and duration limit. Without a status selection only actionable tasks match. A postponed task becomes pending on its scheduled day. Selecting completed or cancelled explicitly loads those summaries outside the normal startup window. Filters use tag names so they survive a database merge that remaps tag IDs.

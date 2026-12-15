@@ -8,6 +8,7 @@ export type DensityMode = 'comfortable' | 'compact'
 export type FontScale = 'small' | 'normal' | 'large'
 
 export type SmartWorkspaceFilter = {
+  tags?: string[]
   sectionIds?: number[]
   priorities?: TaskPriority[]
   statuses?: TaskStatus[]

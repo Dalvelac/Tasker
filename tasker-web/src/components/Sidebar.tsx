@@ -367,7 +367,7 @@ export function Sidebar({
           </section>
         )}
 
-        {config.sidebar.showSmartWorkspaces && config.smartWorkspaces.length > 0 && (
+        {config.sidebar.showSmartWorkspaces && (
           <section className="sidebar__group">
             <button
               aria-expanded={!collapsed['smart-workspaces']}
@@ -382,6 +382,8 @@ export function Sidebar({
             </button>
             {!collapsed['smart-workspaces'] && (
               <div className="sidebar__group-items">
+                {!config.smartWorkspaces.length && <a className="sidebar__button" href={viewUrl('smart')}
+                  onClick={e => { e.preventDefault(); onNavigate('smart') }}>Create a smart view</a>}
                 {config.smartWorkspaces.map((ws) => {
                   const isActive = activeView === 'smart' && activeSmartId === ws.id
                   return (
