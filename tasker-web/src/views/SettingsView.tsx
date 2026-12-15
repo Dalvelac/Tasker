@@ -436,8 +436,14 @@ export function SettingsView({
             <h3 className="card-title">Dashboard widgets</h3>
             <p className="view-description">Enable, disable, and reorder widgets shown on the Dashboard.</p>
             <div className="task-list">
-              {allDashboardWidgets.map((widget) => {
-                const enabled = config.dashboard.widgets.includes(widget.id)
+              {[
+                ...config.dashboard.widgets
+                  .map((id) => allDashboardWidgets.find((w) => w.id === id))
+                  .filter((w): w is { id: DashboardWidgetId; label: string } => Boolean(w)),
+                ...allDashboardWidgets.filter((w) => !config.dashboard.widgets.includes(w.id)),
+              ].map((widget) => {
+                const position = config.dashboard.widgets.indexOf(widget.id)
+                const enabled = position !== -1
                 return (
                   <div className="mini-task" key={widget.id}>
                     <label className="settings-check">
@@ -453,6 +459,7 @@ export function SettingsView({
                         <button
                           type="button"
                           className="button"
+                          disabled={position === 0}
                           aria-label={`Move ${widget.label} up`}
                           onClick={() => moveWidget(widget.id, -1)}
                         >
@@ -461,6 +468,7 @@ export function SettingsView({
                         <button
                           type="button"
                           className="button"
+                          disabled={position === config.dashboard.widgets.length - 1}
                           aria-label={`Move ${widget.label} down`}
                           onClick={() => moveWidget(widget.id, 1)}
                         >

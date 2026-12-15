@@ -236,6 +236,11 @@
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(320px, 0.8fr);
   gap: 18px;
+  align-items: start;
+}
+
+.dashboard-widget--wide {
+  grid-column: 1 / -1;
 }
 
 .command-grid {

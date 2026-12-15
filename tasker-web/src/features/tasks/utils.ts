@@ -1,5 +1,5 @@
-import { isActionable } from '../../../shared/planner'
-import { addDays, formatDateKey, formatShortDate, isBeforeToday, todayKey } from '../../lib/dates'
+import { isActionable } from '../../../shared/planner.ts'
+import { addDays, formatDateKey, formatShortDate, isBeforeToday, todayKey } from '../../lib/dates.ts'
 import type { DayPeriod, Task } from './types'
 
 const priorityWeight = {

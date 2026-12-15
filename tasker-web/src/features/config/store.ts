@@ -214,7 +214,21 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
         if (hasItemError) return
 
         const fIn = ws.filters as Record<string, unknown>
-        const filters: SmartWorkspaceFilter = {}
+        const knownFilterKeys = new Set([
+          'sectionIds',
+          'priorities',
+          'statuses',
+          'dateWindow',
+          'maxDurationMinutes',
+          'hasLinkedNote',
+          'query',
+        ])
+        const filters: SmartWorkspaceFilter & Record<string, unknown> = {}
+        for (const [k, v] of Object.entries(fIn)) {
+          if (!knownFilterKeys.has(k) && k !== '__proto__' && k !== 'constructor' && k !== 'prototype') {
+            filters[k] = v
+          }
+        }
         if (Array.isArray(fIn.sectionIds)) {
           filters.sectionIds = fIn.sectionIds.filter(
             (id): id is number => typeof id === 'number' && Number.isInteger(id),

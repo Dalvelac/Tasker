@@ -8,6 +8,7 @@ import {
 } from '../src/features/actions/keyEngine.ts'
 import { resolveEffectiveBindings } from '../src/features/actions/registry.ts'
 import { createDefaultConfig, validateConfig } from '../src/features/config/store.ts'
+import { buildUpdatedSmartFilters, MULTIPLE_SECTIONS_VALUE } from '../src/features/workspaces/smartFilter.ts'
 
 test('all built-in keybinding profiles have zero internal conflicts or browser-reserved defaults', () => {
   for (const profile of ['default', 'vim', 'i3'] as const) {
@@ -136,4 +137,45 @@ test('config validator rejects malformed smartWorkspaces and invalid keybindings
     assert.equal(validOverrides.config.keybindings['task.delete'], null)
     assert.equal(validOverrides.config.smartWorkspaces.length, 1)
   }
+})
+
+test('smart workspace filter editor and config validator preserve hasLinkedNote, statuses, multiple sections, and config-only properties', () => {
+  const original = {
+    dateWindow: 'all' as const,
+    hasLinkedNote: true,
+    statuses: ['pending' as const, 'in_progress' as const],
+    sectionIds: [2, 5, 8],
+    customTagFlag: 'keep-me',
+  }
+
+  // Round-trip through validateConfig preserves custom config-only properties
+  const validated = validateConfig({
+    version: 1,
+    smartWorkspaces: [
+      {
+        id: 'custom-smart',
+        name: 'Custom',
+        icon: '⊞',
+        color: '#38BDF8',
+        filters: original,
+        sortBy: 'date',
+        groupBy: 'section',
+      },
+    ],
+  })
+  assert.equal(validated.ok, true)
+  if (validated.ok) {
+    assert.deepEqual(validated.config.smartWorkspaces[0].filters, original)
+  }
+
+  // Round-trip through SmartWorkspaceView save logic without changes preserves every filter property
+  const unchanged = buildUpdatedSmartFilters(original, {
+    dateWindow: 'all',
+    priorities: [],
+    sectionSelection: MULTIPLE_SECTIONS_VALUE,
+    maxDurationMinutes: '',
+    query: '',
+    hasLinkedNote: true,
+  })
+  assert.deepEqual(unchanged, original)
 })

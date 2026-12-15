@@ -1,9 +1,72 @@
-import type { SmartWorkspace } from '../config/types'
+import type { SmartWorkspace, SmartWorkspaceFilter } from '../config/types'
 import type { Task, TaskPriority } from '../tasks/types'
-import { getTaskDurationMinutes, sortTasks } from '../tasks/utils'
-import { addDays, isBeforeToday, todayKey } from '../../lib/dates'
+import { getTaskDurationMinutes, sortTasks } from '../tasks/utils.ts'
+import { addDays, isBeforeToday, todayKey } from '../../lib/dates.ts'
 
 const priorityOrder: Record<TaskPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
+
+export const MULTIPLE_SECTIONS_VALUE = '__multiple__'
+
+export type SmartWorkspaceFilterDraft = {
+  dateWindow: NonNullable<SmartWorkspaceFilter['dateWindow']>
+  priorities: TaskPriority[]
+  sectionSelection: string
+  maxDurationMinutes: string
+  query: string
+  hasLinkedNote: boolean
+}
+
+export function buildUpdatedSmartFilters(
+  baseFilters: SmartWorkspaceFilter | undefined,
+  draft: SmartWorkspaceFilterDraft,
+): SmartWorkspaceFilter {
+  const next: SmartWorkspaceFilter & Record<string, unknown> = { ...(baseFilters ?? {}) }
+  next.dateWindow = draft.dateWindow
+
+  if (draft.priorities.length > 0) {
+    next.priorities = [...draft.priorities]
+  } else {
+    delete next.priorities
+  }
+
+  if (draft.sectionSelection === MULTIPLE_SECTIONS_VALUE) {
+    if (baseFilters?.sectionIds?.length) {
+      next.sectionIds = [...baseFilters.sectionIds]
+    }
+  } else if (draft.sectionSelection) {
+    const id = Number(draft.sectionSelection)
+    if (Number.isInteger(id) && id > 0) next.sectionIds = [id]
+  } else {
+    delete next.sectionIds
+  }
+
+  if (draft.maxDurationMinutes.trim()) {
+    const parsed = Number(draft.maxDurationMinutes)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      next.maxDurationMinutes = parsed
+    }
+  } else if (baseFilters?.maxDurationMinutes === null) {
+    next.maxDurationMinutes = null
+  } else {
+    delete next.maxDurationMinutes
+  }
+
+  if (draft.hasLinkedNote) {
+    next.hasLinkedNote = true
+  } else if (baseFilters?.hasLinkedNote === false) {
+    next.hasLinkedNote = false
+  } else {
+    delete next.hasLinkedNote
+  }
+
+  if (draft.query.trim()) {
+    next.query = draft.query.trim()
+  } else {
+    delete next.query
+  }
+
+  return next
+}
 
 export function evaluateSmartWorkspace(tasks: Task[], ws: SmartWorkspace, today = todayKey()): Task[] {
   const f = ws.filters
