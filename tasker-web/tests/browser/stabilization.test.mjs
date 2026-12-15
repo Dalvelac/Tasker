@@ -1,0 +1,335 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { api, card, until, visit } from './fixtures.mjs'
+
+test('Escape cancels inline rename without PATCH, Enter saves once, and failed save preserves unsaved draft', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const item = await api(page, 'tasks', 'POST', { title: 'Original name' })
+  await page.reload()
+
+  // Escape cancels without sending PATCH
+  await card(page, item.id).focus()
+  await page.keyboard.press('e')
+  const title = page.getByLabel('Edit task title inline')
+  await title.fill('Unsaved edit')
+  const writes = []
+  page.on('request', (req) => {
+    if (req.method() === 'PATCH' && req.url().endsWith('/api/tasks/' + item.id)) writes.push(req.postData())
+  })
+  await title.press('Escape')
+  await title.waitFor({ state: 'hidden' })
+  await page.waitForLoadState('networkidle')
+  const afterEscape = await api(page, 'tasks/' + item.id)
+  assert.deepEqual({ title: afterEscape.title, writes }, { title: 'Original name', writes: [] })
+
+  // Enter saves exactly once and restores focus to the card
+  await page.keyboard.press('e')
+  await title.waitFor()
+  await title.fill('Saved once')
+  await title.press('Enter')
+  await title.waitFor({ state: 'hidden' })
+  await card(page, item.id).getByRole('link', { name: 'Saved once' }).waitFor()
+  await page.waitForLoadState('networkidle')
+  assert.equal(writes.length, 1)
+  assert.equal((await api(page, 'tasks/' + item.id)).title, 'Saved once')
+
+  // Stale revision conflict preserves unsaved inline draft
+  await card(page, item.id).focus()
+  await page.keyboard.press('e')
+  await title.waitFor()
+  await title.fill('Keep my failed inline draft')
+  await api(page, 'tasks/' + item.id, 'PATCH', { title: 'Changed elsewhere' })
+  await title.press('Enter')
+  await card(page, item.id).getByRole('alert').waitFor()
+  assert.equal(await title.inputValue(), 'Keep my failed inline draft')
+  assert.equal((await api(page, 'tasks/' + item.id)).title, 'Changed elsewhere')
+})
+
+test('switching panes moves DOM focus and isolates task actions across Default, Vim, and i3 profiles', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const item = await api(page, 'tasks', 'POST', { title: 'Left pane only', date: '2031-02-02' })
+  await page.reload()
+  await card(page, item.id).waitFor()
+
+  // Default profile: Alt+V split, ] switches to empty secondary pane
+  await page.keyboard.press('Alt+v')
+  await page.getByLabel('Secondary pane view').selectOption('unscheduled')
+  await page.locator('[data-pane="secondary"]').getByText('Tasks without a day').waitFor()
+  const left = page.locator('[data-pane="primary"] [data-task-id="' + item.id + '"]')
+  await left.focus()
+  await page.keyboard.press(']')
+  await page.locator('[data-pane="secondary"].is-active-pane').waitFor()
+  const focus = await page.evaluate(() => document.activeElement?.closest('[data-pane]')?.dataset.pane)
+  await page.keyboard.press('Space')
+  await page.keyboard.press('Delete')
+  await page.waitForLoadState('networkidle')
+  const current = await api(page, 'tasks/' + item.id)
+  assert.deepEqual({ focus, status: current.status }, { focus: 'secondary', status: 'pending' })
+
+  // Verify Vim and i3 profiles move DOM focus via Alt+H / Alt+L
+  for (const profile of ['vim', 'i3']) {
+    await page.evaluate((p) => {
+      const cfg = JSON.parse(localStorage.getItem('tasker.config.v1') || '{"version":1}')
+      cfg.keybindingProfile = p
+      cfg.workspace = { ...(cfg.workspace || {}), splitEnabled: true, secondaryView: 'unscheduled' }
+      localStorage.setItem('tasker.config.v1', JSON.stringify(cfg))
+    }, profile)
+    await page.reload()
+    await page.locator('[data-pane="primary"] [data-task-id="' + item.id + '"]').focus()
+    await page.keyboard.press('Alt+l')
+    await page.locator('[data-pane="secondary"].is-active-pane').waitFor()
+    const secondaryFocus = await page.evaluate(() => document.activeElement?.closest('[data-pane]')?.dataset.pane)
+    assert.equal(secondaryFocus, 'secondary', `${profile}: Alt+L should focus secondary pane`)
+    await page.keyboard.press('Alt+h')
+    await page.locator('[data-pane="primary"].is-active-pane').waitFor()
+    const primaryFocus = await page.evaluate(() => document.activeElement?.closest('[data-pane]')?.dataset.pane)
+    assert.equal(primaryFocus, 'primary', `${profile}: Alt+H should focus primary pane`)
+  }
+})
+
+test('saving Note-Linked Tasks and multi-section/status smart views preserves all existing filters', async (t) => {
+  const page = await visit(t, '#/smart?id=linked-notes')
+  const item = await api(page, 'tasks', 'POST', { title: 'No note attached' })
+  await page.reload()
+  await page.getByRole('button', { name: 'Edit filter' }).click()
+  assert.equal(await card(page, item.id).count(), 0)
+  await page.getByRole('button', { name: 'Save smart view' }).click()
+  const saved = await page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem('tasker.config.v1')).smartWorkspaces.find((w) => w.id === 'linked-notes')
+        .filters,
+  )
+  assert.deepEqual(
+    { hasLinkedNote: saved.hasLinkedNote, unmatchedCards: await card(page, item.id).count() },
+    { hasLinkedNote: true, unmatchedCards: 0 },
+  )
+
+  // Verify status arrays, multiple sectionIds, and config-only properties survive edit & save
+  await page.evaluate(() => {
+    const cfg = JSON.parse(localStorage.getItem('tasker.config.v1'))
+    cfg.smartWorkspaces.push({
+      id: 'multi-filter-check',
+      name: 'Multi Filter',
+      icon: '◈',
+      color: '#38BDF8',
+      filters: {
+        dateWindow: 'all',
+        sectionIds: [1, 2],
+        statuses: ['pending', 'in_progress'],
+        hasLinkedNote: true,
+        customFlag: 'preserved',
+      },
+      sortBy: 'default',
+      groupBy: 'none',
+    })
+    localStorage.setItem('tasker.config.v1', JSON.stringify(cfg))
+  })
+  await page.goto('/#/smart?id=multi-filter-check')
+  await page.reload()
+  await page.getByRole('button', { name: 'Edit filter' }).click()
+  await page.getByRole('button', { name: 'Save smart view' }).click()
+  const multiSaved = await page.evaluate(
+    () =>
+      JSON.parse(localStorage.getItem('tasker.config.v1')).smartWorkspaces.find((w) => w.id === 'multi-filter-check')
+        .filters,
+  )
+  assert.deepEqual(multiSaved.sectionIds, [1, 2])
+  assert.deepEqual(multiSaved.statuses, ['pending', 'in_progress'])
+  assert.equal(multiSaved.hasLinkedNote, true)
+  assert.equal(multiSaved.customFlag, 'preserved')
+})
+
+test('partially successful bulk update reports failures clearly, retains retryable selection, and preserves undo', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const a = await api(page, 'tasks', 'POST', { title: 'Bulk unchanged' })
+  const b = await api(page, 'tasks', 'POST', { title: 'Bulk removed elsewhere' })
+  const c = await api(page, 'tasks', 'POST', { title: 'Bulk stale revision' })
+  await page.reload()
+  for (const item of [a, b, c]) await card(page, item.id).getByRole('checkbox').check()
+
+  // Delete B (404 non-retryable) and mutate C (409 retryable stale revision)
+  await api(page, 'tasks/' + b.id, 'DELETE')
+  await api(page, 'tasks/' + c.id, 'PATCH', { title: 'Bulk stale revision edited' })
+
+  const response = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
+  await page.getByLabel('Bulk set priority').selectOption('urgent')
+  const { data } = await (await response).json()
+  await page.waitForLoadState('networkidle')
+
+  assert.equal(data.count, 1)
+  assert.equal(data.errors.length, 2)
+  const alerts = await page.getByRole('alert').allTextContents()
+  assert.ok(
+    alerts.some((text) => /Updated 1 task; 2 failed/i.test(text)),
+    'Expected partial failure summary alert, got: ' + JSON.stringify(alerts),
+  )
+
+  // Retryable conflict C stays checked; succeeded A is unchecked
+  assert.equal(await card(page, a.id).getByRole('checkbox').isChecked(), false)
+  assert.equal(await card(page, c.id).getByRole('checkbox').isChecked(), true)
+
+  // Undo reverts succeeded task A back to normal priority
+  await page.getByRole('button', { name: /Undo set_priority 1 task/ }).click()
+  const revertedA = await until(
+    () => api(page, 'tasks/' + a.id),
+    (row) => row.priority === 'normal',
+  )
+  assert.equal(revertedA.priority, 'normal')
+})
+
+test('vault import detects case-colliding filenames before writing and Keep both saves both bodies', async (t) => {
+  const page = await visit(t, '#/obsidian')
+  const vault = await api(page, 'sections', 'POST', { name: 'Two file test', is_vault: true })
+  await page.goto('/#/obsidian?vault=' + vault.id)
+  await page.reload()
+  await page.locator('input[aria-label="Add files"]').setInputFiles([
+    { name: 'Memo.md', mimeType: 'text/markdown', buffer: Buffer.from('First file') },
+    { name: 'memo.md', mimeType: 'text/markdown', buffer: Buffer.from('Second file') },
+  ])
+  const output = page.locator('.obsidian-vault__toolbar .obsidian-dropzone__message')
+  await output.waitFor()
+  await page.waitForLoadState('networkidle')
+  const beforeMessage = await output.textContent()
+  assert.match(beforeMessage ?? '', /filename collision/i)
+  assert.ok(!(beforeMessage ?? '').includes('Saved 2 notes'))
+
+  // Choosing Keep both saves both distinct files and reports accurately
+  await page.locator('.obsidian-vault__toolbar').getByRole('button', { name: 'Keep both' }).click()
+  await until(
+    () => api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id),
+    (rows) => rows.length === 2,
+  )
+  const result = await api(page, 'tasks?kind=vault&includeDone=true&sectionId=' + vault.id)
+  assert.deepEqual(new Set(result.map((n) => n.notes)), new Set(['First file', 'Second file']))
+  assert.match((await output.textContent()) ?? '', /Saved 2 notes \(1 renamed to keep both\)/)
+})
+
+test('dashboard widget order follows saved configuration and Settings reorder controls work', async (t) => {
+  const page = await visit(t, '#/dashboard')
+  await page.evaluate(() =>
+    localStorage.setItem('tasker.config.v1', JSON.stringify({ version: 1, dashboard: { widgets: ['nextTask', 'today'] } })),
+  )
+  await page.reload()
+  await page.getByRole('heading', { name: 'Next task', exact: true }).waitFor()
+  const headings = await page.locator('.dashboard-grid h3').allTextContents()
+  assert.deepEqual(headings, ['Next task', 'Today'])
+
+  // Verify Settings reflects the same order and Move down swaps them
+  await page.goto('/#/settings')
+  await page.getByRole('tab', { name: 'Sidebar & Dashboard' }).click()
+  const widgetLabelsBefore = await page.locator('.card:has-text("Dashboard widgets") .mini-task strong').allTextContents()
+  assert.deepEqual(widgetLabelsBefore.slice(0, 2), ['Next Timed Task', 'Today Queue'])
+
+  await page.getByRole('button', { name: 'Move Next Timed Task down' }).click()
+  const widgetLabelsAfter = await page.locator('.card:has-text("Dashboard widgets") .mini-task strong').allTextContents()
+  assert.deepEqual(widgetLabelsAfter.slice(0, 2), ['Today Queue', 'Next Timed Task'])
+
+  await page.goto('/#/dashboard')
+  await page.getByRole('heading', { name: 'Today', exact: true }).waitFor()
+  const reorderedHeadings = await page.locator('.dashboard-grid h3').allTextContents()
+  assert.deepEqual(reorderedHeadings, ['Today', 'Next task'])
+})
+
+test('wikilinks prefer the current vault, align with backlinks, and prompt on ambiguous links', async (t) => {
+  const page = await visit(t, '#/obsidian')
+  const home = await api(page, 'sections', 'POST', { name: 'Home files', is_vault: true })
+  const other = await api(page, 'sections', 'POST', { name: 'Office files', is_vault: true })
+  const index = await api(page, 'tasks', 'POST', {
+    title: 'Contents',
+    source_path: 'Contents.md',
+    section_id: home.id,
+    notes: 'See [[Checklist]] and [[Duplicate]]',
+  })
+  const target = await api(page, 'tasks', 'POST', {
+    title: 'Checklist',
+    source_path: 'Checklist.md',
+    section_id: home.id,
+    notes: 'Home list',
+  })
+  const elsewhere = await api(page, 'tasks', 'POST', {
+    title: 'Checklist',
+    source_path: 'Checklist.md',
+    section_id: other.id,
+    notes: 'Office list',
+  })
+  const officeIndex = await api(page, 'tasks', 'POST', {
+    title: 'Office Index',
+    source_path: 'Office Index.md',
+    section_id: other.id,
+    notes: 'See [[Checklist]]',
+  })
+  const dupA = await api(page, 'tasks', 'POST', {
+    title: 'Duplicate',
+    source_path: 'A/Duplicate.md',
+    section_id: home.id,
+    notes: 'Copy A',
+  })
+  const dupB = await api(page, 'tasks', 'POST', {
+    title: 'Duplicate',
+    source_path: 'B/Duplicate.md',
+    section_id: home.id,
+    notes: 'Copy B',
+  })
+
+  await page.goto('/#/obsidian?note=' + index.id)
+  await page.reload()
+  await page.locator('.note-record').getByRole('button', { name: 'Checklist', exact: true }).click()
+  await page.waitForURL(/note=\d+$/, { waitUntil: 'commit' })
+  const selected = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
+  assert.equal(
+    Number(selected.get('note')),
+    target.id,
+    'Opened note ' + selected.get('note') + ', expected home note ' + target.id + '. Office note ID is ' + elsewhere.id,
+  )
+  // Backlinks on Home/Checklist only list Contents (from Home), not Office Index (from Office)
+  await page.getByText('Backlinks (1)').waitFor()
+  assert.equal(await page.getByRole('button', { name: '[[Office Index]]' }).count(), 0)
+  assert.equal((await api(page, 'tasks/' + officeIndex.id)).section_id, other.id)
+
+  // Ambiguous [[Duplicate]] opens chooser dialog
+  await page.goto('/#/obsidian?note=' + index.id)
+  await page.locator('.note-record').getByRole('button', { name: 'Duplicate', exact: true }).click()
+  const chooser = page.getByRole('dialog', { name: 'Choose linked note' })
+  await chooser.waitFor()
+  await chooser.getByRole('button', { name: /B\/Duplicate\.md/ }).click()
+  await page.waitForURL(new RegExp(`note=${dupB.id}$`), { waitUntil: 'commit' })
+  assert.ok(dupA.id !== dupB.id)
+})
+
+test('Settings validates replace backup before confirmation, previews counts, and preserves data on rejection', async (t) => {
+  const page = await visit(t, '#/settings')
+  const keep = await api(page, 'tasks', 'POST', { title: 'Must survive bad replace' })
+  await page.getByRole('tab', { name: 'Backup, Restore & Trash' }).click()
+  await page.getByLabel('Restore mode').selectOption('replace')
+
+  // Upload malformed replace archive -> rejected immediately with NO confirmation dialog and data intact
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'bad-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify({ format: 'tasker-backup-v1', tables: {} })),
+  })
+  await page.getByRole('alert').waitFor()
+  assert.equal(await page.getByRole('dialog', { name: 'Confirm backup replacement' }).count(), 0)
+  assert.equal((await api(page, 'tasks/' + keep.id)).title, 'Must survive bad replace')
+
+  // Upload valid empty archive -> shows preview counts, recovery backup button, and requires empty-archive checkbox
+  await page.locator('input[type="file"]').setInputFiles({
+    name: 'empty-backup.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(
+      JSON.stringify({
+        format: 'tasker-backup-v1',
+        tables: { sections: [], tasks: [], tags: [], task_tags: [] },
+      }),
+    ),
+  })
+  const dialog = page.getByRole('dialog', { name: 'Confirm backup replacement' })
+  await dialog.waitFor()
+  await dialog.getByText(/Current workspace \(will be replaced\)/).waitFor()
+  await dialog.getByRole('button', { name: 'Download recovery backup' }).waitFor()
+  const confirmBtn = dialog.getByRole('button', { name: 'Confirm replace' })
+  assert.equal(await confirmBtn.isDisabled(), true)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal((await api(page, 'tasks/' + keep.id)).title, 'Must survive bad replace')
+})
