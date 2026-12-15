@@ -21,6 +21,7 @@ export type D1Database = {
 };
 
 export interface Env {
+  TASKER_OFFLINE_ID?: string;
   DB: D1Database;
 }
 

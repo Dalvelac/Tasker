@@ -125,10 +125,13 @@ export async function changeTask(
   id: number,
   input: Input,
   mode: 'patch' | 'toggle' | 'delete' = 'patch',
+  receipt?: { token: string; created: string },
 ) {
   const db = context.env.DB;
   const old = await readTask(db, id);
   if (!old) return error('Task not found', 404);
+  if (receipt && (old.kind !== 'task' || old.created_at !== receipt.created))
+    return error('Task identity changed. Review before retrying.', 409);
   const expected = context.request.headers.get('If-Match');
   if (expected !== null && expected !== String(old.revision))
     return error('This item changed. Reopen it to review the latest version.', 409);
@@ -152,9 +155,9 @@ export async function changeTask(
     const invalid = checkReturnDate(context.request, next, old) ?? (await validateReferences(db, next, old));
     if (invalid) return invalid;
   }
-  const token = crypto.randomUUID();
-  const guard = 'WHERE id=? AND revision=? AND deleted=0';
-  const current = [id, old.revision] as const;
+  const token = receipt?.token ?? crypto.randomUUID();
+  const guard = 'WHERE id=? AND revision=? AND deleted=0' + (receipt ? " AND created_at=? AND kind='task'" : '');
+  const current = receipt ? [id, old.revision, receipt.created] : [id, old.revision];
   const journal = db
     .prepare(`INSERT INTO task_changes(token,task_id,before_json) SELECT ?,id,${snapshotSql} FROM tasks ${guard}`)
     .bind(token, ...current);

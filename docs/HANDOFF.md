@@ -55,3 +55,7 @@ Verified 98 unit/API checks and 51 Chromium tests, lint and production build.
 
 5b22805 completed Markdown review. bin/tasker.mjs runs with Node alone. Commands include add, inbox, today, list, search, schedule, done, focus and completion. CLI focus emits its own result, separate from browser history. HTTP is limited to unauthenticated loopback. HTTPS uses a private bearer file for a validating proxy or Cloudflare Access service credentials. See docs/CLI.md. Automated checks cover argument validation, secret handling, idempotent creation and optimistic conflicts against isolated Pages. No remote auth service was used.
 Verified 100 unit/API checks and 52 Chromium/local Pages tests, plus lint. Bash completion syntax passed. Zsh and Fish are unavailable here.
+
+## Replay boundary
+
+65011ec completed the CLI. Before enabling offline changes, added a host-defined private workspace scope and receipt-checked writes. With no TASKER_OFFLINE_ID configured the endpoint is disabled. Change requests must match the workspace and the original task ID, creation time and revision. Immutable payload retries reuse the existing task creation key or change journal receipt. Existing data and schemas remain unchanged. Unit/API suite 101/101, build and lint verified. The scoped endpoint is for a private single-user origin. A host must rotate the scope when changing users or replacing the database.
