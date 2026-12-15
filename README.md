@@ -119,7 +119,7 @@ Tasker is intended to be deployed privately. The source code can remain public, 
 - Create, update, duplicate, reorder, soft-delete, complete, and reopen tasks.
 - **Offline natural-language Quick Add** (`c`): parse dates (`today`, `tomorrow`, weekdays, `YYYY-MM-DD`), times (`14:00`), durations (`45m`, `1.5h`), sections (`#universidad`), priorities (`!high`, `!urgent`), and recurrence directly in the title.
 - **Inline editing**: rename tasks directly in place (`e`) with Escape-to-cancel, or open full details (`Enter`).
-- **Bulk operations**: select multiple tasks (`x` or `Shift+A`) to complete, reopen, reschedule, change priority, move between sections, duplicate, or soft-delete together with per-item revision protection, partial-failure alerts, and undo support.
+- **Bulk operations**: select multiple tasks (`x` or `Shift+A`) scoped strictly to the active workspace pane to complete, reopen, reschedule, change priority, move between sections, duplicate, or soft-delete together with per-item revision protection, automatic refresh of HTTP 409 conflicts before manual retry, removal of HTTP 404 records, partial-failure alerts, and undo support.
 - Set optional dates, start/end times, duration estimates, all-day flags, and day periods (`morning`, `afternoon`, `night`).
 - Classify items by type (`task`, `event`, `time_block`), priority (`low`, `normal`, `high`, `urgent`), and status (`pending`, `in_progress`, `done`, `cancelled`, `postponed`).
 - Transactional **Undo** (`Ctrl+Z`) backed by `task_changes`, plus a recoverable **Trash** in Settings.
@@ -159,7 +159,7 @@ When a recurring task is completed, the backend creates the next pending instanc
 
 ### Markdown vault & Obsidian integration
 
-- Import Markdown folders or ZIP archives with resumable checkpoints, pre-import normalized filename collision detection (`Keep both`, `Skip conflicts`, or `Replace` with `If-Match` revision checks), and Unicode-aware duplicate prevention.
+- Import Markdown folders or ZIP archives with resumable checkpoints, NFC Unicode-normalized filename collision detection, `create_only` protection against concurrent/stale-tab overwrites, and explicit `Keep both`, `Skip conflicts`, or `Replace` (`If-Match` revision-checked) resolution.
 - Clickable `[[wikilinks]]` inside rendered Markdown previews prioritizing exact paths and the current vault, explicit chooser prompts for ambiguous links, and vault-consistent **Backlinks** showing referencing notes.
 - **Create task from note** to spawn a planner task linked back to its source note, with **Linked Planner Tasks** displayed on the note.
 - Unsaved draft protection in `sessionStorage` with navigation guards before leaving modified notes.
@@ -168,7 +168,7 @@ When a recurring task is completed, the backend creates the next pending instanc
 
 - **Dark and Light themes**, custom accent color, comfortable/compact UI & sidebar density, and small/normal/large font scale.
 - Versioned **config-as-code** (`tasker.config.v1`) editable in the UI or via validated JSON import/export.
-- Full database JSON export/import from **Settings** (`/api/data/export`, `/api/data/import`) with pre-confirmation validation, count previews, recovery backup downloads, atomic replacement, and collision-safe merge identity mapping — plus CLI SQLite/JSON snapshot backups (`npm run db:backup` / `npm run db:restore`) with staged pre-swap validation.
+- Full database JSON export/import from **Settings** (`/api/data/export`, `/api/data/import`) with pre-confirmation validation, count previews, recovery backup downloads, atomic replacement, and idempotent collision-safe merge identity mapping — plus CLI SQLite/JSON snapshot backups (`npm run db:backup` / `npm run db:restore`) with exclusive offline locking, full canonical schema verification, and transactional in-place restoration.
 
 ---
 
@@ -202,7 +202,7 @@ A built-in Pomodoro timer with configurable focus/break intervals, session track
 
 ### Stacked Planner
 
-Groups scheduled tasks chronologically by day as a scannable vertical list so upcoming workloads stay clear at a glance.
+Groups scheduled tasks chronologically by day as a scannable vertical list so upcoming workloads stay clear at a glance. Toggling **Show done** reveals a reverse-chronological **Completed history** section (including past dated completions and undated completed tasks) with section-aware **Load older completed** pagination.
 
 ### Calendar
 
@@ -306,7 +306,7 @@ The app is intentionally lightweight and does not require a traditional always-o
     │       ├── stats/               # Productivity overview & heatmap
     │       ├── tasks/               # Task CRUD, toggle, bulk, trash & restore
     │       └── undo/                # POST /api/undo/:token
-    ├── migrations/                  # Ordered non-destructive SQL migrations (0001..0007)
+    ├── migrations/                  # Ordered non-destructive SQL migrations (0001..0008)
     ├── public/
     ├── src/
     │   ├── app/                     # App.tsx, navigation.ts, routes.ts
@@ -364,7 +364,7 @@ Global stylesheets (`tokens.css`, `layout.css`, `components.css`) implementing D
 
 ## Data model
 
-The canonical fresh-install database schema is defined in [`tasker-web/schema.sql`](./tasker-web/schema.sql), and incremental upgrades live in [`tasker-web/migrations/`](./tasker-web/migrations) (`0001`–`0007`).
+The canonical fresh-install database schema is defined in [`tasker-web/schema.sql`](./tasker-web/schema.sql), and incremental upgrades live in [`tasker-web/migrations/`](./tasker-web/migrations) (`0001`–`0008`).
 
 ### `sections`
 
@@ -428,10 +428,11 @@ Stores planner tasks, events, time blocks, and Markdown vault entries.
 | `updated_at` | Last update timestamp. |
 | `completed_at` | Completion timestamp. |
 
-### `task_changes`, `schema_migrations`, `migration_0006_unresolved`, `tags`, and `task_tags`
+### `task_changes`, `import_identities`, `schema_migrations`, `migration_0006_unresolved`, `tags`, and `task_tags`
 
 - **`task_changes`**: stores transactional before-state JSON snapshots and generated successor IDs so `POST /api/undo/:token` can cleanly revert task creations, edits, toggles, bulk changes, and deletions.
-- **`schema_migrations`**: tracks applied SQL migration files (`0001`..`0007`) for idempotent upgrades via `npm run db:migrate`.
+- **`import_identities`**: stores deterministic SHA-256 provenance mappings (`(entity_type, fingerprint) -> target_id`) for merged backup records so re-importing the same keyless backup after numeric ID remapping creates zero duplicates while keeping distinct workspaces and legitimate identical-looking records separate (cleared automatically on full `mode: "replace"`).
+- **`schema_migrations`**: tracks applied SQL migration files (`0001`–`0008`) for idempotent upgrades via `npm run db:migrate`.
 - **`migration_0006_unresolved`**: preserves audit pointers if a pre-0006 database contained references to previously deleted records.
 - **`tags` and `task_tags`**: schema support for cross-section tagging (e.g., `study`, `deep-work`, `urgent-admin`, `errand`).
 
@@ -611,14 +612,27 @@ database_name = "tasker-db"
 npm run db:migrate
 ```
 
-Create or restore local backups at any time (both `.sqlite` and `.json` files are generated from the same verified `VACUUM INTO` snapshot, and restores are staged and verified before replacing the active database):
+Create or restore local backups at any time (both `.sqlite` and `.json` files are generated from the same verified `VACUUM INTO` snapshot):
 
 ```bash
 npm run db:backup
+# Stop `npm run dev` (Ctrl+C) and close any open database connections before restoring:
 npm run db:restore -- backups/<backup-file>
 ```
 
-If multiple SQLite files exist in a persistence directory, pass `--db <path-to-sqlite>` explicitly to avoid selecting the wrong database.
+**Safe restore procedure & guarantees:**
+
+1. **Stop running processes first:** `npm run db:restore` coordinates with `npm run dev` via a lockfile (`.tasker-db.lock`) and acquires an exclusive SQLite lock (`PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;`). If the dev server or any active WAL/SQLite connection is still open, restore refuses cleanly before modifying anything so acknowledged writes can never be silently lost. Active `-wal` and `-shm` files are never deleted manually.
+2. **Staged migration & full schema validation:** Before touching the active database, restore stages the backup in a temporary directory, runs any pending supported migrations (preserving legitimate legacy upgrades), and validates every required table, column, primary key, foreign key, unique constraint, and essential index against canonical `schema.sql` independently of `schema_migrations`. Incomplete or incompatible files are rejected with actionable errors while leaving the active database untouched.
+3. **Safety backup & atomic in-place swap:** While holding the exclusive database lock, restore writes a pre-restore safety backup (`SQLite + JSON`) and applies the validated database atomically in-place inside a single SQLite transaction.
+4. **Explicit database selection:** If multiple SQLite files exist in a persistence directory, pass `--db <path-to-sqlite>` explicitly to avoid selecting the wrong database.
+
+**Backup merge behavior (`/api/data/import` with `mode: "merge"`):**
+
+- Resolves section, tag, note, and task identities in dependency order before linking `parent_task_id`, `linked_note_id`, `spawned_by`, and `task_tags`.
+- Treats distinct non-null `create_key` values and differing mapped relationships as distinct records rather than silently discarding colliding numeric IDs.
+- Records stable SHA-256 provenance in `import_identities` (`0008_import_identities.sql`) so repeatedly merging the same keyless backup creates zero duplicates while preserving legitimate identical-looking tasks with different source IDs.
+- Rejects ambiguous identities or conflicting vault note paths with structured HTTP `409` conflict details, with `dryRun: true` matching actual merge outcomes.
 
 ### Remote Cloudflare D1 (for production deployment)
 

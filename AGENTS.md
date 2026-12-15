@@ -23,7 +23,7 @@ Tasker/
 │   ├── dev.mjs                # Unified Wrangler Pages API + Vite dev runner
 │   ├── db-migrate.mjs         # Idempotent D1/SQLite migration runner (local & --remote)
 │   ├── db-backup.mjs          # Consistent VACUUM INTO SQLite + JSON snapshot backup
-│   ├── db-restore.mjs         # Staged, verified local D1 restore with pre-restore backup
+│   ├── db-restore.mjs         # Exclusive in-place verified restore with pre-restore backup
 │   └── db-seed.mjs            # Optional demonstration data seeder
 ├── Dockerfile                 # Containerized self-hosted deployment
 ├── docker-compose.yml         # Local Docker Compose setup with persistent volume
@@ -33,10 +33,10 @@ Tasker/
 │   └── CONFIGURATION.md       # Versioned config-as-code schema & migration guide
 └── tasker-web/                # Application workspace (React 19 + TS 6 + Vite 8 + CF Pages)
     ├── schema.sql             # Canonical fresh-install D1 SQLite schema
-    ├── migrations/            # Ordered non-destructive SQL migrations (0001..0007+)
+    ├── migrations/            # Ordered non-destructive SQL migrations (0001..0008+)
     ├── shared/                # Pure TS shared between frontend & Cloudflare Functions
     │   ├── planner.ts         # isActionable / effectiveStatus semantics
-    │   ├── notePathKey.ts     # Unicode-aware vault note path keys
+    │   ├── notePathKey.ts     # NFC Unicode-normalized vault note path keys
     │   └── nlParser.ts        # Deterministic offline natural-language task parser
     ├── functions/             # Cloudflare Pages Functions API (/api/*)
     │   ├── _shared/           # DB types, HTTP helpers, validation, taskModel, taskWrites
@@ -65,13 +65,18 @@ Tasker/
    - `tasker-web/functions/` runs on Cloudflare Pages Functions (WebWorker runtime, extensionless TS imports).
    - `tasker-web/tests/` loads real handlers in-memory using `tests/support/functionHarness.ts` and Node's built-in `node:sqlite`. Never add external npm imports inside `functions/` unless strictly needed and supported by the harness.
    - `shared/` files may be imported with `.ts` extensions because both `tsconfig.app.json` and `tsconfig.functions.json` enable `allowImportingTsExtensions: true`.
-2. **Database & Migration Safety**:
-   - `schema.sql` must always represent the latest full schema for fresh installs, seed `schema_migrations` with every baseline migration included in it, AND remain structurally consistent with running `migrations/0001..000N` sequentially (verified by `tests/planner-migration.test.ts` and `tests/db-reliability.test.ts`).
+2. **Database, Restore & Migration Safety**:
+   - `schema.sql` must always represent the latest full schema for fresh installs, seed `schema_migrations` with every baseline migration included in it (`0001`–`0008`), AND remain structurally identical to running `migrations/0001..000N` sequentially (verified by `verifyCanonicalSchema`, `tests/planner-migration.test.ts`, and `tests/db-reliability.test.ts`).
+   - Schema validation (`verifyCanonicalSchema` in `scripts/db-migrate.mjs`) validates required tables, columns, primary keys, foreign keys, unique constraints, and essential indexes directly against canonical `schema.sql`, completely independently of `schema_migrations`.
+   - `scripts/db-restore.mjs` coordinates with `scripts/dev.mjs` via `.tasker-db.lock` (`scripts/lib.mjs`), acquires an exclusive SQLite lock (`PRAGMA busy_timeout = 0; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE;`), refuses live WAL/active connections, never manually deletes `-wal` or `-shm` files, creates a pre-restore safety backup while holding the exclusive lock, and restores atomically in-place inside a single transaction.
    - All migrations must be **non-destructive** and never drop/lose user tasks or notes.
+   - `import_identities` (migration `0008`) stores deterministic SHA-256 provenance mappings (`(entity_type, fingerprint) -> target_id`) so repeated JSON merges of remapped keyless records remain idempotent without modifying task rows or falsely collapsing distinct records. `mode: "replace"` clears `import_identities` atomically alongside the replaced tables.
    - `sections` deletion MUST preserve tasks (`section_id = NULL` -> Inbox) and vault notes (`section_id = NULL` -> Unfiled notes).
    - Tasks use soft deletion (`deleted = 1`), revision numbers (`If-Match` optimistic concurrency), idempotency keys (`Idempotency-Key` / `create_key`), and transactional undo receipts in `task_changes`.
-3. **Summary-first bounded loading & Draft protection**:
-   - Startup loads bounded planner summaries (`kind=planner&summary=true&includePostponed=true&completedSince=...&completedLimit=100`), loads Calendar date ranges and older completed pages on demand, refreshes individual mutations via targeted `ids=...` queries, and loads vault notes only when needed (`kind=vault`). Full notes are fetched via `GET /api/tasks/:id` on demand.
+3. **Summary-first bounded loading, Vault conflict safety, Pane isolation & Draft protection**:
+   - Startup loads bounded planner summaries (`kind=planner&summary=true&includePostponed=true&completedSince=...&completedLimit=100`), loads Calendar date ranges and older completed pages on demand (rendered in `StackedPlannerView`'s `Completed history` section with pagination reset on cache replacement), refreshes individual mutations via targeted `ids=...` queries, and loads vault notes only when needed (`kind=vault`). Full notes are fetched via `GET /api/tasks/:id` on demand.
+   - All new-file Markdown vault imports MUST send `kind: 'note', create_only: true` and normalize paths via `shared/notePathKey.ts` (Unicode NFC + locale-independent lowercase). Server HTTP 409 path conflicts refresh the vault and require explicit `Keep both`, `Skip conflicts`, or `Replace` (with `If-Match` revision validation).
+   - Bulk task selection state is strictly scoped per workspace pane (`primary` vs `secondary` in `useBulkSelection.ts`), cleared when a pane closes or navigates, and every bulk action refreshes HTTP 409 conflicts (both partial and complete failures) and prunes HTTP 404 items before allowing explicit retries.
    - `NoteRecord` guards unsaved drafts via `tasker:before-navigation` and `sessionStorage` (`tasker.draft.<id>`). Preserve this behavior.
 4. **Browser Test Accessibility Contracts**:
    - Keep existing accessible roles/names intact:

@@ -304,6 +304,7 @@ test('vault import detects case-colliding filenames before writing and Keep both
   const drop = page.locator('input[aria-label="Add files"]')
   await drop.waitFor({ state: 'attached' })
   await page.waitForLoadState('networkidle')
+  assert.equal(await page.getByLabel('Current folder').inputValue(), 'Two file test')
   await drop.setInputFiles([
     { name: 'Memo.md', mimeType: 'text/markdown', buffer: Buffer.from('First file') },
     { name: 'memo.md', mimeType: 'text/markdown', buffer: Buffer.from('Second file') },
@@ -336,6 +337,7 @@ test('stale tab vault import never overwrites concurrent same-path note and offe
   const drop = page.locator('input[aria-label="Add files"]')
   await drop.waitFor({ state: 'attached' })
   await page.waitForLoadState('networkidle')
+  assert.equal(await page.getByLabel('Current folder').inputValue(), 'Stale tab vault')
 
   // Another client creates Memo.md after Tab A already loaded the empty vault
   const existing = await api(page, 'tasks', 'POST', {
