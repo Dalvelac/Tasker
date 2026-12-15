@@ -12,7 +12,7 @@ Tasker is an open-source, self-hosted, **keyboard-first personal productivity co
 
 ## Quick start (Local)
 
-Requires **Node.js 22.13+** and **npm**.
+Requires **Node.js 22.19+** and **npm**.
 
 ```bash
 git clone https://github.com/Dalvelac/Tasker.git
@@ -105,7 +105,7 @@ The application currently supports:
 - **daily & multi-day planning** via Dashboard, Today, Plan My Day, Stacked Planner, Calendar, Next 7 Days, Overdue, Inbox, Unscheduled, Section Workspaces, and saved **Smart Workspaces**;
 - **tiling split-pane workspaces** inspired by i3/dwm for viewing any two views side by side or stacked;
 - a **Pomodoro Focus Timer**, productivity statistics, and a GitHub-style completion heatmap;
-- a **Markdown vault & Obsidian importer** with resumable ZIP/folder imports, clickable `[[wikilinks]]`, Backlinks, and note-to-task linking;
+- **Markdown vault & Obsidian importer** with resumable ZIP/folder imports, pre-import collision detection (`Keep both` / `Skip` / `Replace`), vault-scoped `[[wikilinks]]` with explicit disambiguation, aligned **Backlinks**, and note-to-task linking;
 - **Dark & Light themes**, custom accent colors, density/font scaling, versioned **config-as-code** (`tasker.config.v1`), and full JSON data backup/restore.
 
 Tasker is intended to be deployed privately. The source code can remain public, while the deployed app can be protected behind Cloudflare Access or another authentication layer. Zero telemetry and zero mandatory external AI services are used.
@@ -119,7 +119,7 @@ Tasker is intended to be deployed privately. The source code can remain public, 
 - Create, update, duplicate, reorder, soft-delete, complete, and reopen tasks.
 - **Offline natural-language Quick Add** (`c`): parse dates (`today`, `tomorrow`, weekdays, `YYYY-MM-DD`), times (`14:00`), durations (`45m`, `1.5h`), sections (`#universidad`), priorities (`!high`, `!urgent`), and recurrence directly in the title.
 - **Inline editing**: rename tasks directly in place (`e`) with Escape-to-cancel, or open full details (`Enter`).
-- **Bulk operations**: select multiple tasks (`x` or `Shift+A`) to complete, reopen, reschedule, change priority, move between sections, duplicate, or soft-delete together with undo support.
+- **Bulk operations**: select multiple tasks (`x` or `Shift+A`) to complete, reopen, reschedule, change priority, move between sections, duplicate, or soft-delete together with per-item revision protection, partial-failure alerts, and undo support.
 - Set optional dates, start/end times, duration estimates, all-day flags, and day periods (`morning`, `afternoon`, `night`).
 - Classify items by type (`task`, `event`, `time_block`), priority (`low`, `normal`, `high`, `urgent`), and status (`pending`, `in_progress`, `done`, `cancelled`, `postponed`).
 - Transactional **Undo** (`Ctrl+Z`) backed by `task_changes`, plus a recoverable **Trash** in Settings.
@@ -159,8 +159,8 @@ When a recurring task is completed, the backend creates the next pending instanc
 
 ### Markdown vault & Obsidian integration
 
-- Import Markdown folders or ZIP archives with resumable checkpoints and Unicode-aware duplicate prevention.
-- Clickable `[[wikilinks]]` inside rendered Markdown previews and full-text **Backlinks** showing referencing notes.
+- Import Markdown folders or ZIP archives with resumable checkpoints, pre-import normalized filename collision detection (`Keep both`, `Skip conflicts`, or `Replace` with `If-Match` revision checks), and Unicode-aware duplicate prevention.
+- Clickable `[[wikilinks]]` inside rendered Markdown previews prioritizing exact paths and the current vault, explicit chooser prompts for ambiguous links, and vault-consistent **Backlinks** showing referencing notes.
 - **Create task from note** to spawn a planner task linked back to its source note, with **Linked Planner Tasks** displayed on the note.
 - Unsaved draft protection in `sessionStorage` with navigation guards before leaving modified notes.
 
@@ -168,7 +168,7 @@ When a recurring task is completed, the backend creates the next pending instanc
 
 - **Dark and Light themes**, custom accent color, comfortable/compact UI & sidebar density, and small/normal/large font scale.
 - Versioned **config-as-code** (`tasker.config.v1`) editable in the UI or via validated JSON import/export.
-- Full database JSON export/import from **Settings** (`/api/data/export`, `/api/data/import`) plus CLI SQLite/JSON backups (`npm run db:backup` / `npm run db:restore`).
+- Full database JSON export/import from **Settings** (`/api/data/export`, `/api/data/import`) with pre-confirmation validation, count previews, recovery backup downloads, atomic replacement, and collision-safe merge identity mapping — plus CLI SQLite/JSON snapshot backups (`npm run db:backup` / `npm run db:restore`) with staged pre-swap validation.
 
 ---
 
@@ -468,7 +468,7 @@ The frontend helper in `tasker-web/src/lib/api.ts` unwraps `data` and throws an 
 
 Use `If-Match` with the displayed revision for a conditional edit or deletion. A conflicting revision or a later change to a recurring successor returns HTTP `409`.
 
-`GET /api/tasks` supports `kind=planner` and `kind=vault`, `summary=true` for lightweight excerpts, `q` for full-text search, and filters including `sectionId`, `status`, `priority`, `date`, `from`, `to`, `inbox=true`, `unscheduled=true`, and `includeDone=true`.
+`GET /api/tasks` supports `kind=planner` and `kind=vault`, `summary=true` for lightweight excerpts, bounded startup loading (`includePostponed=true`, `completedSince`, `completedLimit`), pagination (`limit`, `offset`), targeted refreshes (`ids`), `q` for full-text search, and filters including `sectionId`, `status`, `priority`, `date`, `from`, `to`, `inbox=true`, `unscheduled=true`, and `includeDone=true`.
 
 ### Section endpoints
 
@@ -486,7 +486,7 @@ Use `If-Match` with the displayed revision for a conditional edit or deletion. A
 | `GET` | `/api/dashboard/today` | Return today's dashboard snapshot. |
 | `GET` | `/api/stats/overview?days=180` | Return heatmap data, 7-day/today completions, streak, pending totals, and section stats (`days` capped to a safe range). |
 | `GET` | `/api/data/export` | Export a portable JSON snapshot of all sections, tasks, notes, and tags. |
-| `POST` | `/api/data/import` | Validate and restore a JSON export snapshot (`mode: "replace"` or `"merge"`). |
+| `POST` | `/api/data/import` | Validate (`dryRun: true`) and atomically restore (`mode: "replace"`) or collision-safe merge (`mode: "merge"`) a JSON export snapshot. |
 
 ---
 
@@ -561,7 +561,7 @@ For low-level schema upgrade notes and Playwright test details, also see [`taske
 
 ### Requirements
 
-- **Node.js 22.13+** (required for built-in `node:sqlite` tests and Vite 8);
+- **Node.js 22.19+** (required for built-in `node:sqlite` tests, Vite 8, and Wrangler 4);
 - **npm**;
 - A Cloudflare account is **not** required for local development (Wrangler runs D1 locally in SQLite), only when deploying to Cloudflare Pages/D1.
 
@@ -611,12 +611,14 @@ database_name = "tasker-db"
 npm run db:migrate
 ```
 
-Create or restore local backups at any time:
+Create or restore local backups at any time (both `.sqlite` and `.json` files are generated from the same verified `VACUUM INTO` snapshot, and restores are staged and verified before replacing the active database):
 
 ```bash
 npm run db:backup
 npm run db:restore -- backups/<backup-file>
 ```
+
+If multiple SQLite files exist in a persistence directory, pass `--db <path-to-sqlite>` explicitly to avoid selecting the wrong database.
 
 ### Remote Cloudflare D1 (for production deployment)
 
@@ -630,14 +632,14 @@ npx wrangler d1 create tasker-db
 
 Put the returned `database_id` into `tasker-web/wrangler.toml`.
 
-For a brand-new remote database, apply the canonical schema:
+For a brand-new remote database, apply the canonical schema (which also records all baseline migrations in `schema_migrations`):
 
 ```bash
 cd tasker-web
 npx wrangler d1 execute tasker-db --remote --file=./schema.sql
 ```
 
-For an existing remote database, apply pending non-destructive migrations from the repository root:
+For an existing remote database (including legacy databases without migration history), run the schema-verified migration runner from the repository root:
 
 ```bash
 npm run db:migrate:remote
@@ -657,13 +659,23 @@ npm run dev
 
 This starts both the local Cloudflare Pages Functions API (`http://127.0.0.1:8788`) and Vite with hot module reload (`http://127.0.0.1:5173`) in a single terminal. Open `http://127.0.0.1:5173` in your browser.
 
-### 2. Docker Compose
+### 2. Docker Compose (Local & Authenticated Self-Hosting)
 
 ```bash
 docker compose up --build
 ```
 
-Runs a containerized build with a persistent volume for local D1 state.
+Runs a containerized build with a persistent `tasker_data:/data` volume for local D1 state and `.dockerignore` exclusions for local databases, secrets, `.wrangler`, and build artifacts.
+
+By default, `docker-compose.yml` binds strictly to localhost (`127.0.0.1:8788:8788`) so local deployments remain private without requiring external authentication services. Open `http://127.0.0.1:8788` on the host machine.
+
+**Authenticated remote Docker deployment:** Tasker intentionally does not ship built-in multi-user auth. To expose a Docker deployment beyond `localhost`, keep the container bound to `127.0.0.1:8788` (or a private Docker network) and place an authenticated TLS reverse proxy or zero-trust tunnel in front of it, such as:
+
+- **Cloudflare Tunnel + Cloudflare Access** pointing to `http://127.0.0.1:8788` with an allowlisted email/IdP policy;
+- **Caddy / Nginx / Traefik** with TLS and forward-auth (Authelia, Authentik, OAuth2 Proxy) or strong Basic Auth;
+- **Tailscale / WireGuard** private mesh access bound to your tailnet interface (`TASKER_BIND_HOST=<tailnet-ip> docker compose up -d`).
+
+Never expose port `8788` directly to `0.0.0.0` on a public host without authentication in front of it.
 
 ### 3. Full Cloudflare Pages local preview (production bundle)
 
@@ -900,7 +912,7 @@ npm run build
 
 Common causes:
 
-- Node.js version older than `22.13`;
+- Node.js version older than `22.19`;
 - missing dependencies in `tasker-web/`;
 - TypeScript errors or outdated imports.
 

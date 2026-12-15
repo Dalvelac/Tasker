@@ -22,8 +22,8 @@ Tasker/
 │   ├── setup.mjs              # Single-command install, env check, DB init & migrations
 │   ├── dev.mjs                # Unified Wrangler Pages API + Vite dev runner
 │   ├── db-migrate.mjs         # Idempotent D1/SQLite migration runner (local & --remote)
-│   ├── db-backup.mjs          # Local D1 backup (SQLite copy + portable JSON export)
-│   ├── db-restore.mjs         # Safe local D1 restore with automatic safety backup
+│   ├── db-backup.mjs          # Consistent VACUUM INTO SQLite + JSON snapshot backup
+│   ├── db-restore.mjs         # Staged, verified local D1 restore with pre-restore backup
 │   └── db-seed.mjs            # Optional demonstration data seeder
 ├── Dockerfile                 # Containerized self-hosted deployment
 ├── docker-compose.yml         # Local Docker Compose setup with persistent volume
@@ -42,7 +42,7 @@ Tasker/
     │   ├── _shared/           # DB types, HTTP helpers, validation, taskModel, taskWrites
     │   └── api/               # REST endpoints (tasks, sections, dashboard, stats, undo, data)
     ├── src/                   # React 19 SPA
-    │   ├── app/               # App.tsx, navigation.ts, routes.ts
+    │   ├── app/               # App.tsx, navigation.ts, routes.ts, modular app hooks (useTaskerConfig, useTaskMutations, useBulkSelection, useUndoStack, useWorkspacePanes, useKeyboardController)
     │   ├── features/
     │   │   ├── actions/       # Centralized Action Registry & Keyboard Binding Engine
     │   │   ├── config/        # Versioned config-as-code store (tasker.config.v1)
@@ -66,12 +66,12 @@ Tasker/
    - `tasker-web/tests/` loads real handlers in-memory using `tests/support/functionHarness.ts` and Node's built-in `node:sqlite`. Never add external npm imports inside `functions/` unless strictly needed and supported by the harness.
    - `shared/` files may be imported with `.ts` extensions because both `tsconfig.app.json` and `tsconfig.functions.json` enable `allowImportingTsExtensions: true`.
 2. **Database & Migration Safety**:
-   - `schema.sql` must always represent the latest full schema for fresh installs AND must remain structurally consistent with running `migrations/0001..000N` sequentially (verified by `tests/planner-migration.test.ts`).
+   - `schema.sql` must always represent the latest full schema for fresh installs, seed `schema_migrations` with every baseline migration included in it, AND remain structurally consistent with running `migrations/0001..000N` sequentially (verified by `tests/planner-migration.test.ts` and `tests/db-reliability.test.ts`).
    - All migrations must be **non-destructive** and never drop/lose user tasks or notes.
    - `sections` deletion MUST preserve tasks (`section_id = NULL` -> Inbox) and vault notes (`section_id = NULL` -> Unfiled notes).
    - Tasks use soft deletion (`deleted = 1`), revision numbers (`If-Match` optimistic concurrency), idempotency keys (`Idempotency-Key` / `create_key`), and transactional undo receipts in `task_changes`.
-3. **Summary-first loading & Draft protection**:
-   - Startup loads planner tasks with `summary=true&kind=planner` and loads vault notes only when needed (`kind=vault`). Full notes are fetched via `GET /api/tasks/:id` on demand.
+3. **Summary-first bounded loading & Draft protection**:
+   - Startup loads bounded planner summaries (`kind=planner&summary=true&includePostponed=true&completedSince=...&completedLimit=100`), loads Calendar date ranges and older completed pages on demand, refreshes individual mutations via targeted `ids=...` queries, and loads vault notes only when needed (`kind=vault`). Full notes are fetched via `GET /api/tasks/:id` on demand.
    - `NoteRecord` guards unsaved drafts via `tasker:before-navigation` and `sessionStorage` (`tasker.draft.<id>`). Preserve this behavior.
 4. **Browser Test Accessibility Contracts**:
    - Keep existing accessible roles/names intact:
