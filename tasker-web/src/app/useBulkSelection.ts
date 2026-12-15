@@ -150,6 +150,14 @@ export function useBulkSelection({
     ) => {
       const ids = explicitIds ?? [...selectionsByPane[pane]]
       if (!ids.length || bulkBusy) return
+      if (!explicitIds) {
+        const visible = new Set(getVisibleTaskCards(getActivePaneRoot(pane)).map(card => Number(card.dataset.taskId)))
+        if (ids.some(id => !visible.has(id))) {
+          clearSelection(pane)
+          setError('Selection cleared because some tasks are hidden. Select visible tasks and try again.')
+          return
+        }
+      }
       setBulkBusy(true)
       const revisions: Record<number, number> = {}
       let hasRecurringComplete = false
@@ -267,6 +275,7 @@ export function useBulkSelection({
     [
       activePane,
       selectionsByPane,
+      clearSelection,
       bulkBusy,
       find,
       run,

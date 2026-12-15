@@ -40,18 +40,28 @@ export type ObsidianImport = {
   progress?: ImportProgress
   onProgress?: (progress: ImportProgress) => void
   conflictPolicy?: ImportConflictPolicy
+  // Ephemeral snapshot of the collisions reviewed in this confirmation. Never checkpoint this.
+  reviewedCollisions?: ImportCollision[]
   sectionName: string
   notes: ImportedMarkdownNote[]
 }
 
+export type ExistingImportNote = { id: number; path: string; revision?: number }
+
+// Only non-destructive choices can be reused after interruption. Old checkpoints
+// may contain a blanket Replace that predates per-record confirmation.
+export function resumablePolicy(policy?: ImportConflictPolicy) {
+  return policy === 'replace' ? undefined : policy
+}
+
 export function detectImportCollisions(
   notes: ImportedMarkdownNote[],
-  existingNotes: Array<{ id: number; path: string }> = [],
+  existingNotes: ExistingImportNote[] = [],
   completed: number[] = [],
   skipped: number[] = [],
 ): ImportCollision[] {
   const doneSet = new Set([...completed, ...skipped])
-  const existingByKey = new Map<string, { id: number; path: string }>()
+  const existingByKey = new Map<string, ExistingImportNote>()
   for (const item of existingNotes) {
     const key = notePathKey(item.path)
     const prev = existingByKey.get(key)
@@ -82,7 +92,7 @@ export function detectImportCollisions(
         kind: 'batch',
         paths: group.paths,
         indices: group.indices,
-        ...(existing ? { existingId: existing.id, existingPath: existing.path } : {}),
+        ...(existing ? { existingId: existing.id, existingPath: existing.path, existingRevision: existing.revision } : {}),
       })
     } else if (existing) {
       collisions.push({
@@ -92,6 +102,7 @@ export function detectImportCollisions(
         indices: group.indices,
         existingId: existing.id,
         existingPath: existing.path,
+        existingRevision: existing.revision,
       })
     }
   }

@@ -122,6 +122,15 @@ export async function onRequestGet(context: AppContext) {
     values.push(day.today, search);
   }
 
+  // A row that is reopened or deleted between pages must not shift later results.
+  const beforeAt = params.get('beforeAt');
+  const beforeId = optionalInteger(params.get('beforeId'));
+  if (beforeAt !== null || params.has('beforeId')) {
+    if (!beforeAt || beforeAt.length > 64 || !beforeId || beforeId < 1 || status !== 'done' || !limitParam)
+      return error('Invalid completion cursor');
+    filters.push('(COALESCE(tasks.completed_at, tasks.updated_at, tasks.date), tasks.id) < (?, ?)');
+    values.push(beforeAt, beforeId);
+  }
   const summary = params.get('summary') === 'true';
   const columns = taskColumns(summary, !!search);
   if (summary && search) values.unshift(search);
@@ -154,7 +163,7 @@ export async function onRequestGet(context: AppContext) {
   if (effectiveLimit !== null) {
     paginationSql += ' LIMIT ?';
     values.push(effectiveLimit);
-    if (offsetParam !== null && offsetParam > 0) {
+    if (!beforeAt && offsetParam !== null && offsetParam > 0) {
       paginationSql += ' OFFSET ?';
       values.push(offsetParam);
     }

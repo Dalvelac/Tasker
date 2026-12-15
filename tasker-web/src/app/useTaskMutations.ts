@@ -51,6 +51,7 @@ type UseTaskMutationsOptions = {
 }
 
 export type CompletedHistoryState = {
+  cursor?: { beforeAt: string; beforeId: number }
   offset: number
   hasMore: boolean
   loaded: boolean
@@ -248,9 +249,11 @@ export function useTaskMutations({
           status: 'done',
           limit: COMPLETED_PAGE_SIZE,
           offset: current.offset,
-          ...(sectionId !== null ? { sectionId } : {}),
+          ...current.cursor,
+          ...(sectionId === -1 ? { inbox: true } : sectionId !== null ? { sectionId } : {}),
         })
         if (cacheGenerationRef.current !== generation) return
+        const last = page.at(-1)
         mergeTasksIntoCache(page)
         updateCompletedPages((prev) => {
           const prevState = prev[key] ?? defaultCompletedHistoryState
@@ -258,6 +261,7 @@ export function useTaskMutations({
             ...prev,
             [key]: {
               offset: prevState.offset + page.length,
+              cursor: last ? { beforeAt: last.completed_at ?? last.updated_at, beforeId: last.id } : undefined,
               hasMore: page.length >= COMPLETED_PAGE_SIZE,
               loaded: true,
               loading: false,

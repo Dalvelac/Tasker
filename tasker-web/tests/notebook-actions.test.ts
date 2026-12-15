@@ -7,6 +7,7 @@ import {
   ImportConflictError,
   type NotebookActionApi,
 } from '../src/features/notebooks/actionCore.ts'
+import type { ImportProgress } from '../src/features/import/obsidian.ts'
 import { uniqueNotebookName } from '../src/features/notebooks/utils.ts'
 
 function createHarness(tasks: Task[] = [], sections: Section[] = []) {
@@ -71,11 +72,12 @@ test('creates a notebook with a unique name and refreshes once', async () => {
   assert.deepEqual(harness.errors, [null])
 })
 
-test('updates matching notes and creates missing notes during import', async () => {
-  const existing = [{ id: 7, section_id: 3, title: 'Existing', source_path: 'Folder/Existing.md' }] as Task[]
+test('explicit replacement updates matching notes and creates missing notes during import', async () => {
+  const existing = [{ id: 7, section_id: 3, revision: 6, title: 'Existing', source_path: 'Folder/Existing.md' }] as Task[]
   const harness = createHarness(existing)
   await harness.actions.importNotesIntoSection(3, {
     sectionName: 'Vault',
+    conflictPolicy: 'replace',
     notes: [
       { title: 'New', path: 'New.md', content: '# New' },
       { title: 'Existing changed', path: 'folder/existing.md', content: '# Updated' },
@@ -89,6 +91,7 @@ test('updates matching notes and creates missing notes during import', async () 
         title: 'Existing changed',
         notes: '# Updated',
         source_path: 'folder/existing.md',
+        expectedRevision: 6,
       },
     ],
   ])
@@ -110,11 +113,12 @@ test('root notes do not overwrite nested notes with the same title', async () =>
 
 test('imports target the oldest historical duplicate regardless of task ordering', async () => {
   const harness = createHarness([
-    { id: 7, section_id: 3, title: 'École', source_path: 'École.md' },
+    { id: 7, section_id: 3, revision: 2, title: 'École', source_path: 'École.md' },
     { id: 12, section_id: 3, title: 'école', source_path: 'école.md' },
   ] as Task[])
   await harness.actions.importNotesIntoSection(3, {
     sectionName: 'Vault',
+    conflictPolicy: 'replace',
     notes: [{ title: 'école', path: 'école.md', content: 'updated' }],
   })
   assert.equal(harness.updatedTasks[0][0], 7)
@@ -314,4 +318,38 @@ test('reports a useful fallback error and refreshes after a failed action', asyn
   await assert.rejects(harness.actions.createVault('Broken'), /Could not create Markdown folder/)
   assert.deepEqual(harness.errors, [null, 'Could not create Markdown folder'])
   assert.equal(harness.refreshes, 1)
+})
+
+test('resuming a legacy Replace checkpoint requires consent for the remaining record', async () => {
+  const harness = createHarness([
+    { id: 8, section_id: 3, revision: 2, kind: 'note', source_path: 'Bravo.md' } as Task,
+  ])
+  const progress: ImportProgress = { completed: [0], conflictPolicy: 'replace' }
+  await assert.rejects(harness.actions.importNotesIntoSection(3, {
+    sectionName: 'Vault',
+    progress,
+    notes: [
+      { title: 'Alpha', path: 'Alpha.md', content: 'Already imported' },
+      { title: 'Bravo', path: 'Bravo.md', content: 'Incoming' },
+    ],
+  }), (error) => error instanceof ImportConflictError && error.collisions[0].existingId === 8)
+  assert.deepEqual(progress.completed, [0])
+  assert.equal(progress.conflictPolicy, undefined)
+  assert.equal(harness.createdTasks.length, 0)
+  assert.equal(harness.updatedTasks.length, 0)
+})
+
+test('a change in record, path or revision after the collision dialog requires new consent', async () => {
+  for (const [existingId, existingRevision, key] of [[7, 1, 'memo.md'], [8, 2, 'memo.md'], [7, 2, 'other.md']] as const) {
+    const harness = createHarness([
+      { id: 7, section_id: 3, revision: 2, kind: 'note', source_path: 'Memo.md' } as Task,
+    ])
+    await assert.rejects(harness.actions.importNotesIntoSection(3, {
+      sectionName: 'Vault',
+      conflictPolicy: 'replace',
+      reviewedCollisions: [{ key, kind: 'existing', existingId, existingRevision, paths: ['Memo.md'], indices: [0] }],
+      notes: [{ title: 'Memo', path: 'Memo.md', content: 'Incoming' }],
+    }), (error) => error instanceof ImportConflictError && error.collisions[0].existingRevision === 2)
+    assert.equal(harness.updatedTasks.length, 0)
+  }
 })

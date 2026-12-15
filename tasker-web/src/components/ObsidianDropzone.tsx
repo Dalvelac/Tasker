@@ -2,6 +2,8 @@ import { useRef, useState, type DragEvent } from 'react'
 import {
   detectImportCollisions,
   parseObsidianImport,
+  resumablePolicy,
+  type ExistingImportNote,
   type ImportCollision,
   type ImportConflictPolicy,
   type ImportProgress,
@@ -15,7 +17,7 @@ type ObsidianDropzoneProps = {
   buttonLabel?: string
   destinationKey?: string
   compact?: boolean
-  existingNotes?: Array<{ id: number; path: string }>
+  existingNotes?: ExistingImportNote[]
   onImport: (input: ObsidianImport) => Promise<string | void>
 }
 
@@ -73,9 +75,10 @@ export function ObsidianDropzone({
     setIsImporting(true)
     setPendingConflict(null)
     if (policy) {
-      progress.conflictPolicy = policy
+      progress.conflictPolicy = resumablePolicy(policy)
       progress.unresolved = []
       parsed.conflictPolicy = policy
+      parsed.reviewedCollisions = policy === 'replace' ? pendingConflict?.collisions : undefined
     }
 
     try {
@@ -155,6 +158,10 @@ export function ObsidianDropzone({
         /* Use in-memory progress. */
       }
 
+      progress.conflictPolicy = resumablePolicy(progress.conflictPolicy)
+      // References learned from an earlier 409 may belong to a renamed or
+      // removed note. Rebuild them from this vault or a new server response.
+      delete progress.knownExisting
       const collisions = detectImportCollisions(
         parsed.notes,
         existingNotes,

@@ -794,6 +794,18 @@ export async function onRequestPost(context: AppContext) {
     sections.length === 0 && tasks.length === 0 && tags.length === 0 && taskTags.length === 0;
 
   if (mode === 'replace') {
+    const identities = body.tables?.import_identities ?? [];
+    if (!isObjectArray(identities) || identities.length > 20000) return error('Invalid import identity list.');
+    const seen = new Set<string>();
+    for (const mapping of identities) {
+      const key = mapping.fingerprint;
+      if (mapping.entity_type !== 'task' || typeof key !== 'string' || !/^[a-f0-9]{64}$/.test(key) ||
+          seen.has(key) || !validated.data.taskById.has(asPositiveInt(mapping.target_id) ?? -1) ||
+          (mapping.created_at !== undefined && typeof mapping.created_at !== 'string')) {
+        return error('Invalid or dangling import identity.');
+      }
+      seen.add(key);
+    }
     const currentPreview = dryRun ? await readCurrentPreview(context.env.DB) : undefined;
     const inserted: TableCounts = {
       sections: sections.length,
@@ -857,6 +869,10 @@ export async function onRequestPost(context: AppContext) {
       );
     }
 
+    for (const mapping of identities) {
+      const stmt = buildRowInsert(context.env.DB, 'import_identities', ['entity_type', 'fingerprint', 'target_id', 'created_at'], mapping);
+      if (stmt) statements.push(stmt);
+    }
     for (const row of taskTags) {
       const stmt = buildRowInsert(context.env.DB, 'task_tags', taskTagColumns, row);
       if (stmt) statements.push(stmt);

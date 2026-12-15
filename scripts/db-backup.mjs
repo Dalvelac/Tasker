@@ -110,6 +110,9 @@ export function createBackupFromOpenDb(
       const tasks = snapshotDb.prepare('SELECT * FROM tasks ORDER BY id ASC').all()
       const tags = snapshotDb.prepare('SELECT * FROM tags ORDER BY id ASC').all()
       const taskTags = snapshotDb.prepare('SELECT * FROM task_tags ORDER BY task_id ASC, tag_id ASC').all()
+      const identities = tables.has('import_identities')
+        ? snapshotDb.prepare('SELECT * FROM import_identities ORDER BY entity_type, fingerprint').all()
+        : []
       const schemaMigrations = tables.has('schema_migrations')
         ? snapshotDb.prepare('SELECT * FROM schema_migrations ORDER BY name ASC').all()
         : []
@@ -123,6 +126,7 @@ export function createBackupFromOpenDb(
           tags,
           task_tags: taskTags,
           schema_migrations: schemaMigrations,
+          import_identities: identities,
         },
       }
     } finally {

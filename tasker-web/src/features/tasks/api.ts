@@ -100,6 +100,7 @@ export type TaskerBackup = {
     tasks: Record<string, unknown>[]
     tags: Record<string, unknown>[]
     task_tags: Record<string, unknown>[]
+    import_identities?: Record<string, unknown>[]
   }
 }
 

@@ -84,6 +84,8 @@ export type TaskFilters = {
   completedSince?: string
   completedLimit?: number
   limit?: number
+  beforeAt?: string
+  beforeId?: number
   offset?: number
   ids?: string
 }

@@ -127,7 +127,7 @@ export function ObsidianImportView(p: Props) {
                     key={vault.id}
                     compact
                     destinationKey={String(vault.id)}
-                    existingNotes={notes.map((n) => ({ id: n.id, path: notePath(n) }))}
+                    existingNotes={notes.map((n) => ({ id: n.id, path: notePath(n), revision: n.revision }))}
                     title="Add to folder"
                     buttonLabel="Add files"
                     description="Add Markdown files or a ZIP."

@@ -123,6 +123,40 @@ function getCanonicalSchemaDescriptor(schema = schemaFile) {
   }
 }
 
+// A restore rebuilds Tasker tables. Check both ends *before* rebuilding or
+// applying legacy migrations, which can discard unfamiliar columns. Missing
+// objects are handled separately by migration and full schema validation.
+export function checkRestoreCompatibility(db, schema = schemaFile) {
+  const expected = getCanonicalSchemaDescriptor(schema)
+  const objects = db.prepare(
+    "SELECT type, name, tbl_name FROM main.sqlite_master WHERE name NOT GLOB 'sqlite_*'",
+  ).all()
+  const supported = new Set(listMigrationFiles())
+  for (const { type, name, tbl_name: owner } of objects) {
+    // Managed by Cloudflare, never copied from the source or replaced locally.
+    if (owner.startsWith('_cf_') || owner === 'd1_migrations') continue
+    const table = expected.get(owner)
+    if (type === 'index' && table?.indexes.some((index) => index.name === name)) continue
+    if (type !== 'table' || !table) {
+      throw new Error(`Unsupported SQLite schema object: ${type} "${name}". Restore would discard it.`)
+    }
+    const columns = db.prepare(`PRAGMA main.table_xinfo(${quoteIdent(name)})`).all()
+    for (const column of columns) {
+      if (!table.columnNames.has(column.name)) {
+        throw new Error(`Unsupported SQLite column "${name}.${column.name}". Restore would discard its data.`)
+      }
+    }
+    if (name === 'schema_migrations') {
+      for (const row of db.prepare('SELECT name FROM main.schema_migrations').all()) {
+        if (!supported.has(row.name)) {
+          throw new Error(`Unsupported migration "${row.name}". Use a compatible Tasker version to restore.`)
+        }
+      }
+    }
+  }
+  return [...expected.keys()]
+}
+
 export function verifyCanonicalSchema(db, { schema = schemaFile } = {}) {
   const expected = getCanonicalSchemaDescriptor(schema)
   const actual = extractSchemaDescriptor(db)

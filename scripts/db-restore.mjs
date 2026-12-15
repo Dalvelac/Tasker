@@ -1,4 +1,4 @@
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -11,7 +11,7 @@ import {
   parseFlagValue,
 } from './lib.mjs'
 import { createBackupFromOpenDb, verifySqliteSnapshot } from './db-backup.mjs'
-import { migrateDatabase, migrateLocal, schemaFile, verifyCanonicalSchema } from './db-migrate.mjs'
+import { checkRestoreCompatibility, listMigrationFiles, migrateDatabase, migrateLocal, schemaFile, verifyCanonicalSchema } from './db-migrate.mjs'
 
 const requiredJsonTables = ['sections', 'tasks', 'tags', 'task_tags']
 
@@ -30,6 +30,16 @@ function validateJsonBackup(raw) {
   for (const table of requiredJsonTables) {
     if (!(table in raw.tables) || !isObjectArray(raw.tables[table])) {
       throw new Error(`Invalid backup JSON file: missing or malformed required table "${table}".`)
+    }
+  }
+  const allowedTables = new Set([...requiredJsonTables, 'schema_migrations', 'import_identities'])
+  for (const table of Object.keys(raw.tables)) {
+    if (!allowedTables.has(table)) throw new Error(`Unsupported table "${table}" in JSON backup.`)
+  }
+  if ('schema_migrations' in raw.tables) {
+    const supported = new Set(listMigrationFiles())
+    if (!isObjectArray(raw.tables.schema_migrations) || raw.tables.schema_migrations.some((m) => !supported.has(m.name))) {
+      throw new Error('Unsupported or invalid migration history in JSON backup. Use a compatible Tasker version.')
     }
   }
   const sectionIds = new Set()
@@ -71,6 +81,24 @@ function validateJsonBackup(raw) {
       }
     }
   }
+  if ('import_identities' in raw.tables) {
+    const mappings = raw.tables.import_identities
+    if (!isObjectArray(mappings)) throw new Error('Invalid import_identities table in JSON backup.')
+    const fingerprints = new Set()
+    for (const row of mappings) {
+      if (
+        row.entity_type !== 'task' ||
+        typeof row.fingerprint !== 'string' ||
+        !/^[0-9a-f]{64}$/.test(row.fingerprint) ||
+        fingerprints.has(row.fingerprint) ||
+        !taskKindById.has(row.target_id) ||
+        ('created_at' in row && typeof row.created_at !== 'string')
+      ) {
+        throw new Error('Invalid, duplicate or unresolvable task mapping in import_identities.')
+      }
+      fingerprints.add(row.fingerprint)
+    }
+  }
   for (const row of raw.tables.task_tags) {
     if (!taskKindById.has(row.task_id) || !tagIds.has(row.tag_id)) {
       throw new Error(`task_tags entry (${row.task_id}, ${row.tag_id}) references missing task or tag.`)
@@ -102,8 +130,9 @@ function buildStagedJsonDatabase(stagedPath, validatedPath, jsonPath) {
         if (!Array.isArray(rows) || rows.length === 0) return
         const validCols = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((c) => String(c.name)))
         for (const row of rows) {
-          const cols = Object.keys(row).filter((col) => validCols.has(col))
-          if (cols.length === 0) continue
+          const cols = Object.keys(row)
+          const unknown = cols.find((col) => !validCols.has(col))
+          if (unknown !== undefined) throw new Error(`Unsupported column "${table}.${unknown}" in JSON backup.`)
           const placeholders = cols.map(() => '?').join(', ')
           db.prepare(`INSERT INTO ${table} (${cols.join(', ')}) VALUES (${placeholders})`).run(
             ...cols.map((col) => row[col] ?? null),
@@ -114,6 +143,7 @@ function buildStagedJsonDatabase(stagedPath, validatedPath, jsonPath) {
       insertRows('tags', raw.tables.tags)
       insertRows('tasks', raw.tables.tasks)
       insertRows('task_tags', raw.tables.task_tags)
+      insertRows('import_identities', raw.tables.import_identities)
 
       const fkIssues = db.prepare('PRAGMA foreign_key_check;').all()
       if (fkIssues.length > 0) {
@@ -135,7 +165,13 @@ function buildStagedJsonDatabase(stagedPath, validatedPath, jsonPath) {
 }
 
 function buildStagedSqliteDatabase(stagedPath, validatedPath, sourcePath) {
-  copyFileSync(sourcePath, stagedPath)
+  // Snapshot through SQLite so committed pages in a source WAL are included.
+  const source = new DatabaseSync(sourcePath, { readOnly: true })
+  try {
+    source.prepare('VACUUM INTO ?').run(stagedPath)
+  } finally {
+    source.close()
+  }
   const db = new DatabaseSync(stagedPath)
   try {
     const initialIntegrity = db.prepare('PRAGMA integrity_check;').all()
@@ -155,6 +191,7 @@ function buildStagedSqliteDatabase(stagedPath, validatedPath, sourcePath) {
       throw new Error('Restored SQLite file is not a valid Tasker database (missing tasks/sections tables).')
     }
 
+    checkRestoreCompatibility(db)
     migrateDatabase(db, { quiet: true })
     verifySqliteSnapshot(db, { strictSchema: true })
     db.prepare('VACUUM INTO ?').run(validatedPath)
@@ -209,83 +246,27 @@ function applyValidatedDatabaseInPlace(targetDb, validatedPath, { origJournalMod
     targetDb.exec('BEGIN EXCLUSIVE;')
     inTx = true
 
-    // Drop existing Tasker objects in main (preserving internal sqlite_* and Cloudflare _cf_* tables).
-    const existingViews = targetDb
-      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'view' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
-      .all()
-      .map((r) => String(r.name))
-    for (const view of existingViews) {
-      targetDb.exec(`DROP VIEW main.${quoteIdent(view)};`)
+    // Only canonical app tables may be replaced. Leave D1 metadata, including
+    // its local sequence counters, untouched even when the source has its own.
+    const canonicalTables = checkRestoreCompatibility(targetDb, schema)
+    for (const table of canonicalTables) {
+      targetDb.exec(`DROP TABLE IF EXISTS main.${quoteIdent(table)};`)
     }
-
-    const existingTriggers = targetDb
-      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'trigger' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
-      .all()
-      .map((r) => String(r.name))
-    for (const trigger of existingTriggers) {
-      targetDb.exec(`DROP TRIGGER main.${quoteIdent(trigger)};`)
-    }
-
-    const existingTables = targetDb
-      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
-      .all()
-      .map((r) => String(r.name))
-    for (const table of existingTables) {
-      targetDb.exec(`DROP TABLE main.${quoteIdent(table)};`)
-    }
-
-    // Recreate canonical schema in main and clear default seed rows.
     targetDb.exec(schemaSql)
-    const canonicalTables = targetDb
-      .prepare("SELECT name FROM main.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%';")
-      .all()
-      .map((r) => String(r.name))
     for (const table of canonicalTables) {
-      targetDb.exec(`DELETE FROM main.${quoteIdent(table)};`)
+      const quoted = quoteIdent(table)
+      const cols = targetDb.prepare(`PRAGMA main.table_info(${quoted});`).all()
+        .map((column) => quoteIdent(column.name)).join(', ')
+      targetDb.exec(`DELETE FROM main.${quoted};`)
+      targetDb.exec(`INSERT INTO main.${quoted} (${cols}) SELECT ${cols} FROM restore_src.${quoted};`)
     }
 
-    // Copy every canonical table present in the validated snapshot.
-    const srcTables = new Set(
-      targetDb
-        .prepare("SELECT name FROM restore_src.sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';")
-        .all()
-        .map((r) => String(r.name)),
-    )
-    for (const table of canonicalTables) {
-      if (!srcTables.has(table)) continue
-      const destCols = new Set(
-        targetDb
-          .prepare(`PRAGMA main.table_info(${quoteIdent(table)});`)
-          .all()
-          .map((c) => String(c.name)),
-      )
-      const sharedCols = targetDb
-        .prepare(`PRAGMA restore_src.table_info(${quoteIdent(table)});`)
-        .all()
-        .map((c) => String(c.name))
-        .filter((col) => destCols.has(col))
-      if (sharedCols.length === 0) continue
-      const quoted = sharedCols.map(quoteIdent).join(', ')
-      targetDb.exec(
-        `INSERT INTO main.${quoteIdent(table)} (${quoted}) SELECT ${quoted} FROM restore_src.${quoteIdent(table)};`,
-      )
-    }
-
-    // Preserve AUTOINCREMENT sequence counters from the validated snapshot.
-    const hasMainSeq = Boolean(
-      targetDb.prepare("SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence';").get(),
-    )
-    const hasSrcSeq = Boolean(
-      targetDb
-        .prepare("SELECT 1 FROM restore_src.sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence';")
-        .get(),
-    )
-    if (hasMainSeq && hasSrcSeq) {
-      targetDb.exec('DELETE FROM main.sqlite_sequence;')
-      targetDb.exec(
-        'INSERT INTO main.sqlite_sequence (name, seq) SELECT name, seq FROM restore_src.sqlite_sequence;',
-      )
-    }
+    const names = canonicalTables.map(() => '?').join(', ')
+    targetDb.prepare(`DELETE FROM main.sqlite_sequence WHERE name IN (${names})`).run(...canonicalTables)
+    targetDb.prepare(
+      `INSERT INTO main.sqlite_sequence (name, seq)
+       SELECT name, seq FROM restore_src.sqlite_sequence WHERE name IN (${names})`,
+    ).run(...canonicalTables)
 
     const fkIssues = targetDb.prepare('PRAGMA main.foreign_key_check;').all()
     if (fkIssues.length > 0) {

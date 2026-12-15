@@ -1,6 +1,7 @@
 import {
   allocateUniqueImportPath,
   detectImportCollisions,
+  resumablePolicy,
   type ImportCollision,
   type ImportProgress,
   type ObsidianImport,
@@ -161,8 +162,12 @@ export function createNotebookActionSet(
     progress.skipped ??= []
     progress.resolvedPaths ??= {}
     progress.knownExisting ??= {}
-    const policy = input.conflictPolicy ?? progress.conflictPolicy
-    if (policy) progress.conflictPolicy = policy
+    const policy = input.conflictPolicy ?? resumablePolicy(progress.conflictPolicy)
+    progress.conflictPolicy = resumablePolicy(policy)
+    const reviewed = new Map(input.reviewedCollisions?.map((collision) => [collision.key, collision]))
+    // A replacement may cover multiple same-path files in this invocation.
+    // These records are known to have been written by this batch, not a prior attempt.
+    const writtenHere = new Set<string>()
 
     const existingByPath = new Map<string, { id: number; revision?: number; source_path: string }>()
     const upsertExistingEntry = (entry: { id: number; revision?: number; source_path: string }) => {
@@ -249,19 +254,9 @@ export function createNotebookActionSet(
       const existingList = [...existingByPath.values()].map((item) => ({
         id: item.id,
         path: item.source_path,
+        revision: item.revision,
       }))
-      const detected = detectImportCollisions(input.notes, existingList, progress.completed, progress.skipped ?? [])
-      const collisions: ImportCollision[] = detected.map((collision) => {
-        const match = existingByPath.get(collision.key)
-        return match
-          ? {
-              ...collision,
-              existingId: match.id,
-              existingPath: match.source_path,
-              ...(typeof match.revision === 'number' ? { existingRevision: match.revision } : {}),
-            }
-          : collision
-      })
+      const collisions = detectImportCollisions(input.notes, existingList, progress.completed, progress.skipped ?? [])
       if (!collisions.some((c) => c.indices.includes(index))) {
         const match = existingByPath.get(pathKey)
         collisions.unshift({
@@ -351,21 +346,25 @@ export function createNotebookActionSet(
       }
 
       if (existing) {
-        // Ensure revision is fresh before explicit replacement if server lookup is available.
-        if (policy === 'replace' && typeof existing.revision !== 'number' && api.listSectionNotes) {
-          await refreshExistingFromServer(targetPath, null)
+        const approval = reviewed.get(pathKey)
+        const matchesPreview = !input.reviewedCollisions || (
+          approval?.existingId === existing.id &&
+          approval.existingRevision === existing.revision &&
+          approval.indices.includes(index)
+        )
+        if (policy !== 'replace' || (!matchesPreview && !writtenHere.has(pathKey)) ||
+            typeof existing.revision !== 'number') {
+          if (typeof existing.revision !== 'number') await refreshExistingFromServer(targetPath, null)
+          raiseServerConflict(index, note.path, pathKey)
         }
-        const currentExisting = existingByPath.get(pathKey) ?? existing
         const updatePayload: TaskInput = {
           title: targetTitle,
           notes: note.content,
           source_path: targetPath,
-          ...(typeof currentExisting.revision === 'number'
-            ? { expectedRevision: currentExisting.revision }
-            : {}),
+          expectedRevision: existing.revision,
         }
         try {
-          await api.updateTask(currentExisting.id, updatePayload)
+          await api.updateTask(existing.id, updatePayload)
         } catch (cause) {
           if (isPathConflictError(cause)) {
             await refreshExistingFromServer(targetPath, cause)
@@ -373,10 +372,8 @@ export function createNotebookActionSet(
           }
           throw cause
         }
-        if (typeof currentExisting.revision === 'number') {
-          currentExisting.revision += 1
-          progress.knownExisting[pathKey] = { ...currentExisting }
-        }
+        existing.revision += 1
+        progress.knownExisting[pathKey] = { ...existing }
         updated += 1
         if (batchCollision) replaced += 1
         seenBatchKeys.add(pathKey)
@@ -419,6 +416,7 @@ export function createNotebookActionSet(
           raiseServerConflict(index, note.path, pathKey)
         }
       }
+      writtenHere.add(pathKey)
       progress.completed.push(index)
       input.onProgress?.(progress)
     }
@@ -463,7 +461,7 @@ export function createNotebookActionSet(
     importNotes: (input: ObsidianImport) =>
       run('Could not import Obsidian notes', async () => {
         const progress = input.progress ?? { completed: [] }
-        const policy = input.conflictPolicy ?? progress.conflictPolicy
+        const policy = input.conflictPolicy ?? resumablePolicy(progress.conflictPolicy)
         const preCollisions = detectImportCollisions(input.notes, [], progress.completed, progress.skipped ?? [])
         if (preCollisions.length > 0 && !policy) {
           progress.unresolved = [...new Set(preCollisions.flatMap((c) => c.indices))]

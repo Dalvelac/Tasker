@@ -1071,3 +1071,38 @@ test('repeated merges of keyless backups are idempotent while preserving legitim
   assert.match(ambigBody.error, /conflict/i)
   assert.equal(ambigBody.conflicts[0]?.resolution, 'rejected')
 })
+
+function workspace(t: { after: (fn: () => void) => void }) {
+  const db = new DatabaseSync(':memory:')
+  t.after(() => db.close())
+  db.exec('PRAGMA foreign_keys = ON')
+  db.exec(readProjectFile('schema.sql'))
+  const env = { DB: sqliteBinding(db) }
+  const exportRows = async () => {
+    const response = await dataExport.onRequestGet({ env, request: new Request('http://localhost/api/data/export') })
+    assert.equal(response.status, 200)
+    return (await response.json()).data
+  }
+  async function merge(backup: Record<string, unknown>, mode = 'merge') {
+    const request = new Request('http://localhost/api/data/import', {
+      method: 'POST', body: JSON.stringify({ ...backup, mode }),
+    })
+    const response = await dataImport.onRequestPost({ env, request })
+    return { status: response.status, body: await response.json() }
+  }
+  return { db, exportRows, merge }
+}
+test('Exporting and restoring a workspace as JSON preserves repeat-merge protection', async t => {
+  const source = workspace(t), local = workspace(t), recovered = workspace(t)
+  source.db.exec("INSERT INTO tasks(id,title) VALUES(1,'Incoming errand')")
+  local.db.exec("INSERT INTO tasks(id,title) VALUES(1,'Local errand')")
+  const original = await source.exportRows()
+  assert.equal((await local.merge(original)).status, 200)
+  assert.equal((await local.merge(original)).body.data.inserted.tasks, 0)
+  const archive = await local.exportRows()
+  assert.equal((await recovered.merge(archive, 'replace')).status, 200)
+  const repeated = await recovered.merge(original)
+  assert.ok([200, 409].includes(repeated.status))
+  const titles = recovered.db.prepare('SELECT title FROM tasks ORDER BY id').all().map(row => row.title)
+  assert.deepEqual(titles, ['Local errand', 'Incoming errand'])
+})

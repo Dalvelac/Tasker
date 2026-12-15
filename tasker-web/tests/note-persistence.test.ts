@@ -207,3 +207,22 @@ test('create_only note imports return HTTP 409 with conflict metadata on case an
   assert.equal(body.conflict?.revision, 0)
   assert.equal(h.db.prepare('SELECT notes FROM tasks WHERE id = ?').get(firstId)?.notes, 'Saved in tab B')
 })
+
+test('create_only recognizes decomposed path keys stored before NFC normalization', async t => {
+  const h = setup(t)
+  const path = 'Café.md'.normalize('NFD')
+  h.db.prepare("INSERT INTO tasks(title, section_id, kind, source_path, source_path_key, notes) VALUES('Cafe',1,'note',?,?,'Existing')")
+    .run(path, path.toLowerCase())
+  const response = await onRequestPost({
+    env: { DB: sqliteBinding(h.db) },
+    request: new Request('http://localhost/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Cafe', section_id: 1, kind: 'note', source_path: 'Café.md', notes: 'New', create_only: true,
+      }),
+    }),
+  })
+  assert.equal(response.status, 409)
+  assert.equal((await response.json()).code, 'PATH_CONFLICT')
+  assert.deepEqual(h.rows().map(row => [row.source_path, row.notes]), [[path, 'Existing']])
+})
