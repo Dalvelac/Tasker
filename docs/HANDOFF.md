@@ -4,61 +4,74 @@ The local development commits follow 1d40b6a (filing, sidebar, calendar, shortcu
 
 ## Verification and continuation
 
+All milestones through the private offline task list are committed locally. The final production build, lint, 101 unit/API tests and 54 Chromium and local Pages tests passed. Seven README screenshots were regenerated from the final build using disposable demo data and visually inspected.
+
+Start with [keyboard controls](KEYBOARD.md). Use Alt+I for triage, Alt+W for layouts, Alt+G to cycle saved filters and Shift+F to focus on a task. Setup guides cover [Google Calendar](GOOGLE-CALENDAR.md), [the CLI](CLI.md) and [offline tasks](OFFLINE.md).
+
+### Remaining checks
+
+- Start Docker Compose against a disposable volume and verify persistence after restart. No container runtime was available here.
+- Check Google consent and incremental refresh with a test calendar. Verify CLI authentication through a private test proxy. Automated tests used simulated Google responses and a local Pages backend.
+- Exercise completion in Zsh and Fish where installed. Bash syntax was checked locally.
+- Verify installation and storage persistence across device restarts on target browsers. Chromium covered offline reload, reconnection, lost acknowledgements and conflicts.
+
+### Reproducing verification
+
 Run npm test, npm run lint and npm run test:browser from the repository root. The browser runner builds first and shares one isolated local Wrangler instance, restoring the initial workspace before every test. Do not rebuild dist concurrently. Set TASKER_SHOTS to an existing absolute scratch directory to capture feature screenshots. Use npm run demo:capture after building for the README images. Keep the existing public demo separate from personal data. Do not enable private integrations there.
 
-## Data safety
+## Data safety · `6e731d7`
 
 SQLite staging now takes a consistent snapshot of the source and rejects unsupported future or custom schemas. JSON exports preserve validated import mappings for repeat merges on restore. Vault replacement consent expires when a client resumes an import or a collision changes. Existing decomposed filenames participate in conflict detection. Completion pages use a timestamp and ID cursor with legacy offset support. Inbox uses IS NULL. Bulk actions cancel if the selection includes hidden items. Verified 86 unit/API checks and the three targeted planner browser regressions locally.
 
-## Refinement complete
+## Refinement complete · `14d54c5`
 
-6e731d7 fixes the data issues above. The follow-up refinement commit includes the existing onboarding, self-hosting and seed work, plus mobile and keyboard fixes, isolated browser fixtures and seven inspected captures. On this checkout all eight extra regressions, 86 unit/API tests, 42 browser tests, lint and build passed. Docker execution remains unverified.
+The follow-up refinement commit includes the existing onboarding, self-hosting and seed work, plus mobile and keyboard fixes, isolated browser fixtures and seven inspected captures. On this checkout all eight extra regressions, 86 unit/API tests, 42 browser tests, lint and build passed. Docker execution remains unverified.
 
-## Inbox triage
+## Inbox triage · `ed652c0`
 
-Refinement commit 14d54c5. Alt+I or the palette opens a stable queue of actionable unfiled tasks. The modal uses effective registry sequences, the existing bulk API and per-task revision checks. Tag assignment uses the existing tags and task_tags schema, an atomic D1 batch, and undo receipts. Partial batch successes are grouped on the existing ten-entry undo stack. A pass ends after one decision per item. Reopen to process remaining unfiled items again. No schema change. Unit/API 90/90, lint, build and both focused Chromium workflows passed. Inspected the queue screenshot.
+Alt+I or the palette opens a stable queue of actionable unfiled tasks. The modal uses effective registry sequences, the existing bulk API and per-task revision checks. Tag assignment uses the existing tags and task_tags schema, an atomic D1 batch, and undo receipts. Partial batch successes are grouped on the existing ten-entry undo stack. A pass ends after one decision per item. Reopen to process remaining unfiled items again. No schema change. Unit/API 90/90, lint, build and both focused Chromium workflows passed. Inspected the queue screenshot.
 The full Chromium regression run passed 44/44.
 
-## Named workspace layouts
+## Named workspace layouts · `4c0123c`
 
-ed652c0 completed triage. The layout manager uses explicit snapshots in version 1 configuration. Alt+W manages them, Alt+[ and Alt+] switch, and palette search matches layout names. Settings export/import includes snapshots. Planner and Calendar store filters in per-pane route parameters. The active layout restores at root, with explicit links taking precedence. Switches use the existing navigation guard, clear both selections, and refocus the saved pane. Hidden sections here affect only sidebar visibility, independent of global database flags. No migration needed. Inspected Chromium capture and tested 375px layout management, startup, switching, filters and deep links. 92 unit/API tests, lint and build passed.
+The layout manager uses explicit snapshots in version 1 configuration. Alt+W manages them, Alt+[ and Alt+] switch, and palette search matches layout names. Settings export/import includes snapshots. Planner and Calendar store filters in per-pane route parameters. The active layout restores at root, with explicit links taking precedence. Switches use the existing navigation guard, clear both selections, and refocus the saved pane. Hidden sections here affect only sidebar visibility, independent of global database flags. No migration needed. Inspected Chromium capture and tested 375px layout management, startup, switching, filters and deep links. 92 unit/API tests, lint and build passed.
 The full Chromium regression run passed 46/46.
 
-## Tags and Smart Views
+## Tags and Smart Views · `ea8d8c8`
 
-4c0123c completed layouts. Task details now support adding, reusing and removing tags with optional color on creation. Smart Views combine all required tag names, one or more sections (including Inbox), statuses, dates, priority, duration, note link and keyword. Alt+G cycles filters. Overrides work through the registry. The normal planner startup is unchanged. Explicit history statuses also load matching summaries, so a large archive costs more to open. No schema change. 93 unit/API checks, build, lint and targeted tag/filter browser workflow passed. Examined the filter editor capture.
+Task details now support adding, reusing and removing tags with optional color on creation. Smart Views combine all required tag names, one or more sections (including Inbox), statuses, dates, priority, duration, note link and keyword. Alt+G cycles filters. Overrides work through the registry. The normal planner startup is unchanged. Explicit history statuses also load matching summaries, so a large archive costs more to open. No schema change. 93 unit/API checks, build, lint and targeted tag/filter browser workflow passed. Examined the filter editor capture.
 The full Chromium regression run passed 47/47. The follow-up deterministic overdue-date fix passed its focused test and lint.
 
-## Task-linked Pomodoro
+## Task-linked Pomodoro · `1afbd62`
 
-ea8d8c8 completed tags and filters. Shift+F or Focus starts work linked by task ID and creation timestamp. Existing tasker.focus.v1 sessions remain readable. Clock-based deadlines survive sleep, and completed sessions settle once when next observed. Interruptions count only elapsed work. Breaks and pauses do not add to work totals. History, task totals and timer preferences remain local to the browser. No titles are persisted. When storage fails, current-tab fallback shows a warning. A database export does not transfer timer history. Both focused browser tests, including reload, pause, break, interruption and aggregate checks, passed. Inspected full history screenshot.
+Shift+F or Focus starts work linked by task ID and creation timestamp. Existing tasker.focus.v1 sessions remain readable. Clock-based deadlines survive sleep, and completed sessions settle once when next observed. Interruptions count only elapsed work. Breaks and pauses do not add to work totals. History, task totals and timer preferences remain local to the browser. No titles are persisted. When storage fails, current-tab fallback shows a warning. A database export does not transfer timer history. Both focused browser tests, including reload, pause, break, interruption and aggregate checks, passed. Inspected full history screenshot.
 Verified 94 unit/API tests, 48 Chromium tests, lint and production build.
 
-## Optional Google Calendar
+## Optional Google Calendar · `ed652df`
 
-1afbd62 completed focus sessions. Browser token client, explicit calendar selection, read-only month sync and incremental refresh are opt-in. No client secret, persistent credential, new dependency or database write. The app keeps one synced grid per tab, uses per-calendar sync tokens and rebuilds on HTTP 410. See docs/GOOGLE-CALENDAR.md. The stubbed Chromium test verifies two calendars, GET-only access, duplicate handling, cancellation, zone conversion and disconnect. Unit coverage includes pagination and cursor expiry. Inspected the calendar connection capture. No live OAuth consent or real calendar was used. Publication and unattended sync are intentionally excluded.
+Browser token client, explicit calendar selection, read-only month sync and incremental refresh are opt-in. No client secret, persistent credential, new dependency or database write. The app keeps one synced grid per tab, uses per-calendar sync tokens and rebuilds on HTTP 410. See docs/GOOGLE-CALENDAR.md. The stubbed Chromium test verifies two calendars, GET-only access, duplicate handling, cancellation, zone conversion and disconnect. Unit coverage includes pagination and cursor expiry. Inspected the calendar connection capture. No live OAuth consent or real calendar was used. Publication and unattended sync are intentionally excluded.
 Verified 95 unit/API tests, lint, production build and 49/49 Chromium tests on the final build. Bulk conflict test now awaits the actual alert. Do not rebuild dist concurrently with browser tests.
 
-## Conflict detection and time suggestions
+## Conflict detection and time suggestions · `95321d1`
 
-ed652df completed read-only calendar access. Calendar and Plan My Day share interval calculations, including busy all-day events, local times, adjacent intervals and nested overlaps. Plan My Day suggests up to five non-overlapping slots for a chosen date, using local working hours and deadline/priority order. Enter accepts through the revision-checked task mutation and preserves the deadline. Undo is supported. These suggestions do not reserve external time. Unit tests cover the interval algorithm. The browser test exercises keyboard acceptance, overlapping meetings, deadline preservation and undo. Visually inspected the suggested-times panel.
+Calendar and Plan My Day share interval calculations, including busy all-day events, local times, adjacent intervals and nested overlaps. Plan My Day suggests up to five non-overlapping slots for a chosen date, using local working hours and deadline/priority order. Enter accepts through the revision-checked task mutation and preserves the deadline. Undo is supported. These suggestions do not reserve external time. Unit tests cover the interval algorithm. The browser test exercises keyboard acceptance, overlapping meetings, deadline preservation and undo. Visually inspected the suggested-times panel.
 Verified 97 unit/API checks and 50 Chromium tests, lint and production build.
 
-## Markdown review
+## Markdown review · `5b22805`
 
-95321d1 completed deterministic scheduling. The existing vault toolbar now offers Review files using the same Markdown and ZIP parser. This transaction path is for an existing folder and at most 20 files / 1 MB. Full bodies are loaded for comparisons. Conflicts default to skip. Merge appends, copies get unique filenames, and the same transaction creates undo receipts. A guard on the receipt's non-null task_id aborts stale D1 batches. Matching planner titles are informational and limited to loaded records. The existing resumable path still handles larger imports, new vaults and drag-and-drop. Atomic rollback and Chromium compare/merge/undo tests passed, with inspected screenshot.
+The existing vault toolbar now offers Review files using the same Markdown and ZIP parser. This transaction path is for an existing folder and at most 20 files / 1 MB. Full bodies are loaded for comparisons. Conflicts default to skip. Merge appends, copies get unique filenames, and the same transaction creates undo receipts. A guard on the receipt's non-null task_id aborts stale D1 batches. Matching planner titles are informational and limited to loaded records. The existing resumable path still handles larger imports, new vaults and drag-and-drop. Atomic rollback and Chromium compare/merge/undo tests passed, with inspected screenshot.
 Verified 98 unit/API checks and 51 Chromium tests, lint and production build.
 
-## Standalone CLI
+## Standalone CLI · `65011ec`
 
-5b22805 completed Markdown review. bin/tasker.mjs runs with Node alone. Commands include add, inbox, today, list, search, schedule, done, focus and completion. CLI focus emits its own result, separate from browser history. HTTP is limited to unauthenticated loopback. HTTPS uses a private bearer file for a validating proxy or Cloudflare Access service credentials. See docs/CLI.md. Automated checks cover argument validation, secret handling, idempotent creation and optimistic conflicts against isolated Pages. No remote auth service was used.
+bin/tasker.mjs runs with Node alone. Commands include add, inbox, today, list, search, schedule, done, focus and completion. CLI focus emits its own result, separate from browser history. HTTP is limited to unauthenticated loopback. HTTPS uses a private bearer file for a validating proxy or Cloudflare Access service credentials. See docs/CLI.md. Automated checks cover argument validation, secret handling, idempotent creation and optimistic conflicts against isolated Pages. No remote auth service was used.
 Verified 100 unit/API checks and 52 Chromium/local Pages tests, plus lint. Bash completion syntax passed. Zsh and Fish are unavailable here.
 
-## Replay boundary
+## Replay boundary · `a436fd5`
 
-65011ec completed the CLI. Before enabling offline changes, added a host-defined private workspace scope and receipt-checked writes. With no TASKER_OFFLINE_ID configured the endpoint is disabled. Change requests must match the workspace and the original task ID, creation time and revision. Immutable payload retries reuse the existing task creation key or change journal receipt. Existing data and schemas remain unchanged. Unit/API suite 101/101, build and lint verified. The scoped endpoint is for a private single-user origin. A host must rotate the scope when changing users or replacing the database.
+Before enabling offline changes, added a host-defined private workspace scope and receipt-checked writes. With no TASKER_OFFLINE_ID configured the endpoint is disabled. Change requests must match the workspace and the original task ID, creation time and revision. Immutable payload retries reuse the existing task creation key or change journal receipt. Existing data and schemas remain unchanged. Unit/API suite 101/101, build and lint verified. The scoped endpoint is for a private single-user origin. A host must rotate the scope when changing users or replacing the database.
 
-## Private offline tasks
+## Private offline tasks · `025d5df`
 
-a436fd5 added replay prerequisites. The opt-in device copy uses the existing manifest, a network-first shell-only service worker and Web Locks around local browser queue updates. It stores up to 250 active task summaries without note bodies, and supports Inbox creation, title editing and completion. A failed response leaves the original payload immutable until retry succeeds. A stale change is isolated for explicit resolution. Launch or reconnect with a tab open, or use Sync now. See docs/OFFLINE.md for scope rotation, storage limitations and removal. The remaining app features require the network. Tested offline reload with four changes and conflict resolution and inspected a screenshot.
+The opt-in device copy uses the existing manifest, a network-first shell-only service worker and Web Locks around local browser queue updates. It stores up to 250 active task summaries without note bodies, and supports Inbox creation, title editing and completion. A failed response leaves the original payload immutable until retry succeeds. A stale change is isolated for explicit resolution. Launch or reconnect with a tab open, or use Sync now. See docs/OFFLINE.md for scope rotation, storage limitations and removal. The remaining app features require the network. Tested offline reload with four changes and conflict resolution and inspected a screenshot.
 Final suite passed 101 unit/API tests, 54 Chromium and local Pages tests, lint and production build. Lost acknowledgement followed by retry created a single server row.
