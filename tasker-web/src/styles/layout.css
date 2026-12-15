@@ -63,12 +63,16 @@
 }
 
 .sidebar__mark {
-  width: 34px;
-  height: 34px;
-  flex: 0 0 34px;
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  border-radius: 9px;
-  background: #020817 url('/tasker-logo.png') center 29% / 205% no-repeat;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-main);
+  color: var(--text-primary);
 }
 
 .sidebar__title {

@@ -4,6 +4,7 @@ import { navigationGroups, type ViewId } from '../app/navigation'
 import { navigate, viewUrl } from '../app/routes'
 import type { SmartWorkspace, TaskerConfig } from '../features/config/types'
 import type { Section, SectionInput } from '../features/sections/types'
+import { BrandMark } from './BrandMark'
 import { Dialog } from './Dialog'
 import {
   ChevronIcon,
@@ -146,10 +147,12 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar__brand">
-        <div className="sidebar__mark" aria-hidden="true" />
+        <div className="sidebar__mark" aria-hidden="true">
+          <BrandMark size={24} />
+        </div>
         <div className="sidebar__brand-text">
           <h1 className="sidebar__title">Tasker</h1>
-          <p className="sidebar__subtitle">private planner</p>
+          <p className="sidebar__subtitle">keyboard planner</p>
         </div>
         <button
           className="icon-button sidebar__collapse-btn"

@@ -397,4 +397,8 @@ export function applyConfigToDocument(config: TaskerConfig) {
   root.dataset.fontScale = config.fontScale
   root.style.setProperty('--accent', config.accentColor)
   root.style.setProperty('--accent-hover', darkenHex(config.accentColor))
+  const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+  if (themeMeta) {
+    themeMeta.content = config.theme === 'light' ? '#f4f6f9' : '#0b0f14'
+  }
 }
