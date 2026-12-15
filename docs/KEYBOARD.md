@@ -64,3 +64,9 @@ Single letters are unshifted unless `Shift` is written explicitly. For a sequenc
 ## 4. Optional Vim Modal Indicator
 
 Users can opt into `interactionMode: "vim-modal"` in **Shortcuts** (`#/shortcuts`) or `tasker.config.json`. This surfaces `NORMAL` / `VISUAL` / `INSERT` mode indicators in the i3-style bottom status bar without forcing modal editing on standard users.
+
+## Inbox triage
+
+Open **Triage inbox** in the palette, press Alt+I or use the Inbox button. The session snapshots the current actionable Inbox. J and K move through it. X marks a task and advances. With marks present, actions apply only to the marked tasks (up to 200). Escape clears marks, then closes the dialog. Use T or M for today or tomorrow, P to cycle priority, S to focus the section selector, Space to complete and Delete to trash. Tab to the tag field and press Enter to apply a new or existing tag. Escape returns from a field to the queue.
+
+Each action advances. Scheduling, prioritising and tagging leave the task in Inbox for a future pass. Ctrl+Z reverses the last triage batch while the dialog is open. The ten most recent undo groups are shared with the planner. Changes are checked per task, so a stale item can stay in the queue while the successful changes remain undoable. Keys above use the default profile. The dialog follows shortcut overrides and profile-specific sequences.

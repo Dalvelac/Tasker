@@ -2752,3 +2752,11 @@ kbd {
     white-space: nowrap;
   }
 }
+
+.triage:focus { outline: none; }
+.triage h3 { margin: 0; overflow-wrap: anywhere; }
+.triage p, .triage-row > span { color: var(--text-muted); font-size: 13px; }
+.triage-row, .triage-row form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.triage-row { margin-top: 12px; }
+.triage-row form, .triage-row .select, .triage-row .field { flex: 1 1 140px; min-width: 0; }
+.triage-row:last-of-type { border-top: 1px solid var(--border); padding-top: 12px; }

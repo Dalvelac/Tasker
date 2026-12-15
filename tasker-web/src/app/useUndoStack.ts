@@ -30,21 +30,26 @@ export function useUndoStack({ run, refreshAll }: UseUndoStackOptions) {
 
   const undoLast = useCallback(async () => {
     const item = undo.at(-1)
-    if (!item || undoBusy.current) return
+    if (!item || undoBusy.current) return false
     undoBusy.current = true
     setUndoing(true)
+    const remaining = [...item.tokens]
     try {
       await run(
         async () => {
           for (const token of [...item.tokens].reverse()) {
             await undoChange(token)
+            remaining.pop()
           }
           setUndo((current) => current.filter((entry) => entry !== item))
         },
         refreshAll,
       )
+      return true
     } catch {
-      /* Error banner stays visible and undo item remains available. */
+      // A retry must not replay tokens already consumed by a partial undo.
+      if (remaining.length) setUndo(current => current.map(entry => entry === item ? { ...item, tokens: remaining } : entry))
+      return false
     } finally {
       undoBusy.current = false
       setUndoing(false)

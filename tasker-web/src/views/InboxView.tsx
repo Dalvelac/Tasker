@@ -6,6 +6,8 @@ import type { Task, TaskInput } from '../features/tasks/types'
 import { sortTasks } from '../features/tasks/utils'
 
 type InboxViewProps = {
+  shortcut: string | null
+  onTriage: () => void
   sections: Section[]
   tasks: Task[]
   selectedIds?: Set<number>
@@ -16,7 +18,7 @@ type InboxViewProps = {
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
 }
 
-export function InboxView({ sections, tasks, selectedIds, onToggleSelect, onCreateTask, onDeleteTask, onToggleTask, onUpdateTask }: InboxViewProps) {
+export function InboxView({ shortcut, onTriage, sections, tasks, selectedIds, onToggleSelect, onCreateTask, onDeleteTask, onToggleTask, onUpdateTask }: InboxViewProps) {
   const inboxTasks = sortTasks(tasks.filter((task) => task.section_id === null && task.status !== 'done'))
 
   return (
@@ -27,6 +29,7 @@ export function InboxView({ sections, tasks, selectedIds, onToggleSelect, onCrea
           <h2 className="view-title">Quick capture</h2>
           <p className="view-description">{inboxTasks.length} pending tasks without a final section.</p>
         </div>
+        {inboxTasks.length > 0 && <button className="button" onClick={onTriage}>Triage inbox {shortcut && <kbd>{shortcut}</kbd>}</button>}
       </div>
 
       <div className="content-grid">
@@ -37,7 +40,6 @@ export function InboxView({ sections, tasks, selectedIds, onToggleSelect, onCrea
               <EmptyState
                 title="Inbox is empty"
                 detail="Capture unfiled tasks here before triaging them into sections."
-                hint="Press c for quick add · Ctrl+K for Command Palette"
               />
             ) : (
               inboxTasks.map((task) => (

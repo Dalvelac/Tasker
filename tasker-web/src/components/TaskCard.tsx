@@ -1,3 +1,4 @@
+import { taskTags } from '../features/tasks/tags'
 import { effectiveStatus } from '../../shared/planner'
 import { getTask } from '../features/tasks/api'
 import { viewUrl, followLink } from '../app/routes'
@@ -372,6 +373,7 @@ export function TaskCard({
         <div className="task-meta">
           <span className="pill">{task.section_name ?? 'Inbox'}</span>
           <span className={`pill ${task.priority === 'urgent' ? 'pill--urgent' : ''}`}>{task.priority}</span>
+          {taskTags(task).map(tag => <span className="pill" style={{ borderColor: tag.color ?? undefined }} key={tag.id}>#{tag.name}</span>)}
           {recurrenceLabel && <span className="pill pill--recurring">{recurrenceLabel}</span>}
           <span className={`pill ${isTimeBlock ? 'pill--block' : ''}`}>{isTimeBlock ? 'block' : task.type}</span>
           <span className="pill">{task.start_time ?? 'no time'}</span>

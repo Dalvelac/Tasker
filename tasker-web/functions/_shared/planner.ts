@@ -46,6 +46,8 @@ export function taskColumns(summary = false, search = false) {
   return [
     ...publicFields,
     source,
+    `(SELECT json_group_array(json_object('id',tag.id,'name',tag.name,'color',tag.color))
+      FROM task_tags tt JOIN tags tag ON tag.id=tt.tag_id WHERE tt.task_id=tasks.id) AS tags`,
     ...(summary
       ? [body + ' AS notes', "length(coalesce(tasks.notes,''))>140 AS truncated"]
       : ['tasks.notes', 'tasks.source_path_key']),

@@ -2,6 +2,8 @@ import type { AppContext, D1Value } from '../../_shared/db';
 import { error, json } from '../../_shared/http';
 import { snapshotFields, type TaskRow } from '../../_shared/taskModel';
 
+type TagDelta = { tagAction: 'add' | 'remove'; tagName: string; change_token: string | null };
+
 type Receipt = {
   task_id: number;
   before_json: string | null;
@@ -26,26 +28,42 @@ export async function onRequestPost(context: AppContext) {
     .bind(attempt, token, token, token);
   const guard = ' WHERE id=? AND EXISTS (SELECT 1 FROM task_changes WHERE token=? AND undo_attempt=?)';
   const params = [receipt.task_id, token, attempt] as const;
-  const before: Partial<TaskRow> | null = receipt.before_json ? JSON.parse(receipt.before_json) : null;
-  const restore = before
-    ? db
-        .prepare(
-          'UPDATE tasks SET ' +
-            snapshotFields.map((key) => key + '=?').join(',') +
-            ',revision=revision+1,updated_at=CURRENT_TIMESTAMP' +
-            guard,
-        )
-        .bind(
-          ...snapshotFields.map((key): D1Value => {
-            const value = before[key];
-            return value === undefined ? (key === 'sort_order' ? 0 : null) : value;
-          }),
-          ...params,
-        )
-    : db
-        .prepare('UPDATE tasks SET deleted=1,source_path_key=NULL,change_token=NULL,revision=revision+1' + guard)
-        .bind(...params);
-  const statements = [eligible, restore];
+  const before: Partial<TaskRow> | TagDelta | null = receipt.before_json ? JSON.parse(receipt.before_json) : null;
+  const statements = [eligible];
+  if (before && 'tagAction' in before) {
+    // Undo just this association. A reusable tag may also belong to other tasks.
+    const receiptGuard = 'EXISTS (SELECT 1 FROM task_changes WHERE token=? AND undo_attempt=?)';
+    statements.push(
+      before.tagAction === 'add'
+        ? db.prepare(`DELETE FROM task_tags WHERE task_id=? AND tag_id=(SELECT id FROM tags WHERE name=?)
+                      AND ${receiptGuard}`).bind(receipt.task_id, before.tagName, token, attempt)
+        : db.prepare(`INSERT INTO task_tags(task_id,tag_id)
+                      SELECT ?,id FROM tags WHERE name=? AND ${receiptGuard}`)
+            .bind(receipt.task_id, before.tagName, token, attempt),
+      db.prepare('UPDATE tasks SET change_token=?,revision=revision+1,updated_at=CURRENT_TIMESTAMP' + guard)
+        .bind(before.change_token, ...params),
+    );
+  } else {
+    const restore = before
+      ? db
+          .prepare(
+            'UPDATE tasks SET ' +
+              snapshotFields.map((key) => key + '=?').join(',') +
+              ',revision=revision+1,updated_at=CURRENT_TIMESTAMP' +
+              guard,
+          )
+          .bind(
+            ...snapshotFields.map((key): D1Value => {
+              const value = before[key];
+              return value === undefined ? (key === 'sort_order' ? 0 : null) : value;
+            }),
+            ...params,
+          )
+      : db
+          .prepare('UPDATE tasks SET deleted=1,source_path_key=NULL,change_token=NULL,revision=revision+1' + guard)
+          .bind(...params);
+    statements.push(restore);
+  }
   if (receipt.child_id)
     statements.push(
       db

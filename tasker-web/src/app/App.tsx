@@ -17,6 +17,7 @@ import type { Mutation } from '../features/tasks/api'
 import { monthKey, todayKey } from '../lib/dates'
 import { CalendarView } from '../views/CalendarView'
 import { DashboardView } from '../views/DashboardView'
+import { TriageDialog } from '../components/TriageDialog'
 import { InboxView } from '../views/InboxView'
 import { ObsidianImportView } from '../views/ObsidianImportView'
 import { OverdueView } from '../views/OverdueView'
@@ -40,7 +41,7 @@ import { clearTaskSchedulePatch, useTaskMutations } from './useTaskMutations'
 import { useUndoStack } from './useUndoStack'
 import { useWorkspacePanes, type ActivePane } from './useWorkspacePanes'
 
-type Overlay = 'add' | 'search' | 'palette' | 'shortcuts' | number | null
+type Overlay = 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
 
 function dateParam(value: string | null) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
@@ -363,7 +364,7 @@ export default function App() {
       case 'overdue':
         return <OverdueView {...common} />
       case 'inbox':
-        return <InboxView {...common} />
+        return <InboxView {...common} shortcut={bindings['inbox.triage']} onTriage={() => setOverlay('triage')} />
       case 'unscheduled':
         return (
           <UnscheduledView
@@ -569,6 +570,11 @@ export default function App() {
             navigate(viewUrl(view, Object.fromEntries(next)), true)
           }}
         />
+      )}
+      {overlay === 'triage' && (
+        <TriageDialog tasks={visible} today={today} sections={sections} bindings={bindings}
+          onClose={closed} onRefresh={mutations.refreshPlanner}
+          onRemember={undoStack.rememberTokens} onUndo={undoStack.undoLast} />
       )}
       {overlay === 'add' && (
         <QuickAddModal sections={sections} onClose={closed} onCreateTask={actions.onCreateTask} />

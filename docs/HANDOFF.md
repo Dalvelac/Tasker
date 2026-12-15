@@ -15,3 +15,8 @@ SQLite staging now takes a consistent snapshot of the source and rejects unsuppo
 ## Refinement complete
 
 6e731d7 fixes the data issues above. The follow-up refinement commit includes the existing onboarding, self-hosting and seed work, plus mobile and keyboard fixes, isolated browser fixtures and seven inspected captures. On this checkout all eight extra regressions, 86 unit/API tests, 42 browser tests, lint and build passed. Docker execution remains unverified. Next implement Inbox triage using the registry and revision-checked mutations.
+
+## Inbox triage
+
+Refinement commit 14d54c5. Alt+I or the palette opens a stable queue of actionable unfiled tasks. The modal uses effective registry sequences, the existing bulk API and per-task revision checks. Tag assignment uses the existing tags and task_tags schema, an atomic D1 batch, and undo receipts. Partial batch successes are grouped on the existing ten-entry undo stack. A pass ends after one decision per item. Reopen to process remaining unfiled items again. No schema change. Unit/API 90/90, lint, build and both focused Chromium workflows passed. Inspected the queue screenshot. Next integrate named split layouts in versioned config.
+The full Chromium regression run passed 44/44.

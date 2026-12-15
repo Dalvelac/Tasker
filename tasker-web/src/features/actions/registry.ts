@@ -7,6 +7,7 @@ export type ActionId =
   | 'palette.open'
   | 'search.open'
   | 'shortcuts.help'
+  | 'inbox.triage'
   | 'task.quickAdd'
   | 'task.undo'
   | 'task.toggleCompleted'
@@ -66,6 +67,15 @@ export type ActionDefinition = {
 
 export const actionRegistry: ActionDefinition[] = [
   // Global
+  {
+    id: 'inbox.triage',
+    title: 'Triage inbox',
+    description: 'Work through unfiled tasks individually or in batches',
+    category: 'Global',
+    scope: 'global',
+    keywords: ['organize', 'inbox', 'batch', 'queue'],
+    bindings: { default: 'Alt+I', vim: 'Alt+I', i3: 'Alt+I' },
+  },
   {
     id: 'palette.open',
     title: 'Open Command Palette',

@@ -35,7 +35,7 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input,select,textarea'))
 }
 
-type Overlay = 'add' | 'search' | 'palette' | 'shortcuts' | number | null
+type Overlay = 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
 
 type UseKeyboardControllerOptions = {
   view: ViewId
@@ -52,7 +52,7 @@ type UseKeyboardControllerOptions = {
   openView: (id: ViewId) => void
   openPalette: (initialSubPage?: PaletteSubPage) => void
   setShowCompleted: (updater: (prev: boolean) => boolean) => void
-  undoLast: () => Promise<void>
+  undoLast: () => Promise<boolean>
   onToggleTask: (id: number, seen?: Task) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
   onDeleteTask: (id: number, revision?: number) => Promise<void>
@@ -153,6 +153,9 @@ export function useKeyboardController({
       switch (actionId) {
         case 'palette.open':
           openPalette()
+          return
+        case 'inbox.triage':
+          setOverlay('triage')
           return
         case 'search.open':
           setOverlay('search')

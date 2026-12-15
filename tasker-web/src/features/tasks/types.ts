@@ -9,6 +9,7 @@ export type Task = {
   kind: RecordKind
   revision: number
   truncated?: number
+  tags?: string
   linked_note_id: number | null
   id: number
   title: string
