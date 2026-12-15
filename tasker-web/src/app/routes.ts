@@ -38,7 +38,9 @@ export function useRoute() {
     let currentHash = location.hash
     let observedHash = currentHash
     let observedIndex = index
-    history.replaceState({ ...history.state, taskerIndex: index }, '')
+    if (history.state?.taskerIndex !== index) {
+      history.replaceState({ ...history.state, taskerIndex: index }, '', location.href)
+    }
     function accept() {
       index = history.state.taskerIndex
       currentHash = location.hash

@@ -124,8 +124,7 @@ test('saving Note-Linked Tasks and multi-section/status smart views preserves al
     })
     localStorage.setItem('tasker.config.v1', JSON.stringify(cfg))
   })
-  await page.goto('/#/smart?id=multi-filter-check')
-  await page.reload()
+  await page.goto('/?smart=multi-filter-check#/smart?id=multi-filter-check')
   await page.getByRole('button', { name: 'Edit filter' }).click()
   await page.getByRole('button', { name: 'Save smart view' }).click()
   const multiSaved = await page.evaluate(
@@ -299,8 +298,7 @@ test('bulk delete, duplicate, and complete-failure 409 conflicts refresh stale t
 test('vault import detects case-colliding filenames before writing and Keep both saves both bodies', async (t) => {
   const page = await visit(t, '#/obsidian')
   const vault = await api(page, 'sections', 'POST', { name: 'Two file test', is_vault: true })
-  await page.goto('/#/obsidian?vault=' + vault.id)
-  await page.reload()
+  await page.goto('/?vault=' + vault.id + '#/obsidian?vault=' + vault.id)
   const drop = page.locator('input[aria-label="Add files"]')
   await drop.waitFor({ state: 'attached' })
   await page.waitForLoadState('networkidle')
@@ -332,8 +330,7 @@ test('vault import detects case-colliding filenames before writing and Keep both
 test('stale tab vault import never overwrites concurrent same-path note and offers refreshed Keep both / Skip / Replace', async (t) => {
   const page = await visit(t, '#/obsidian')
   const vault = await api(page, 'sections', 'POST', { name: 'Stale tab vault', is_vault: true })
-  await page.goto('/#/obsidian?vault=' + vault.id)
-  await page.reload()
+  await page.goto('/?vault=' + vault.id + '#/obsidian?vault=' + vault.id)
   const drop = page.locator('input[aria-label="Add files"]')
   await drop.waitFor({ state: 'attached' })
   await page.waitForLoadState('networkidle')
@@ -435,8 +432,7 @@ test('wikilinks prefer the current vault, align with backlinks, and prompt on am
     notes: 'Copy B',
   })
 
-  await page.goto('/#/obsidian?note=' + index.id)
-  await page.reload()
+  await page.goto('/?note=' + index.id + '#/obsidian?note=' + index.id)
   await page.locator('.note-record').getByRole('button', { name: 'Checklist', exact: true }).click()
   await page.waitForURL(/note=\d+$/, { waitUntil: 'commit' })
   const selected = new URLSearchParams(new URL(page.url()).hash.split('?')[1])
