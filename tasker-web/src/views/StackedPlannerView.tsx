@@ -14,6 +14,9 @@ type StackedPlannerViewProps = {
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
+  hasMoreCompleted?: boolean
+  loadingCompleted?: boolean
+  onLoadMoreCompleted?: () => Promise<void>
 }
 
 export function StackedPlannerView({
@@ -24,6 +27,9 @@ export function StackedPlannerView({
   onDeleteTask,
   onToggleTask,
   onUpdateTask,
+  hasMoreCompleted = false,
+  loadingCompleted = false,
+  onLoadMoreCompleted,
 }: StackedPlannerViewProps) {
   const [sectionId, setSectionId] = useState<number | null>(null)
   const [showDone, setShowDone] = useState(false)
@@ -44,9 +50,29 @@ export function StackedPlannerView({
         </div>
         <div className="inline-actions">
           <SectionPicker filter sections={sections} value={sectionId} onChange={setSectionId} />
-          <button className="button" onClick={() => setShowDone((value) => !value)} type="button">
+          <button
+            className="button"
+            onClick={() => {
+              const next = !showDone
+              setShowDone(next)
+              if (next && hasMoreCompleted && onLoadMoreCompleted) {
+                void onLoadMoreCompleted()
+              }
+            }}
+            type="button"
+          >
             {showDone ? 'Hide done' : 'Show done'}
           </button>
+          {showDone && hasMoreCompleted && onLoadMoreCompleted && (
+            <button
+              className="button"
+              disabled={loadingCompleted}
+              onClick={() => void onLoadMoreCompleted()}
+              type="button"
+            >
+              {loadingCompleted ? 'Loading…' : 'Load older completed'}
+            </button>
+          )}
         </div>
       </div>
 

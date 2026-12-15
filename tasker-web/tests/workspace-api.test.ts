@@ -808,3 +808,84 @@ test('bulk operations enforce per-item revisions and return structured partial f
   assert.equal(cErr?.status, 404)
   assert.equal(cErr?.retryable, false)
 })
+
+test('planner list query bounds startup payload, supports date ranges, pagination, and targeted ids refresh', async (t) => {
+  const { db, env } = makeEnv(t)
+  db.exec('BEGIN')
+  const insertOldDone = db.prepare(
+    "INSERT INTO tasks(title, status, date, completed_at) VALUES (?, 'done', '2025-01-15', '2025-01-15 10:00:00')",
+  )
+  for (let i = 0; i < 600; i += 1) insertOldDone.run(`Historical done ${i}`)
+  db.exec(`
+    INSERT INTO tasks(title, status, date, completed_at) VALUES ('Recent done', 'done', '2026-12-14', '2026-12-14 09:00:00');
+    INSERT INTO tasks(title, status, date) VALUES ('Active pending', 'pending', '2026-12-15');
+    INSERT INTO tasks(title, status, date) VALUES ('Future postponed', 'postponed', '2027-01-20');
+  `)
+  db.exec('COMMIT')
+
+  // Startup bounded query: active + postponed + recent completed only (excludes 600 old completed rows)
+  const startupRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request(
+      'http://localhost/api/tasks?kind=planner&summary=true&today=2026-12-15&includePostponed=true&completedSince=2026-12-01&completedLimit=100',
+    ),
+  })
+  assert.equal(startupRes.status, 200)
+  const startupRows = ((await startupRes.json()) as { data: Array<{ id: number; title: string }> }).data
+  assert.deepEqual(
+    startupRows.map((r) => r.title).sort(),
+    ['Active pending', 'Future postponed', 'Recent done'],
+  )
+
+  // Unbounded legacy includeDone=true summary query is capped safely
+  const legacyRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request('http://localhost/api/tasks?kind=planner&summary=true&includeDone=true'),
+  })
+  const legacyRows = ((await legacyRes.json()) as { data: Array<{ title: string }> }).data
+  assert.ok(legacyRows.length <= 250)
+  assert.ok(legacyRows.some((r) => r.title === 'Active pending'))
+
+  // Date-range query retrieves historical month records completely
+  const rangeRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request(
+      'http://localhost/api/tasks?kind=planner&summary=true&includeDone=true&from=2025-01-01&to=2025-01-31',
+    ),
+  })
+  const rangeRows = ((await rangeRes.json()) as { data: Array<{ title: string }> }).data
+  assert.equal(rangeRows.length, 600)
+
+  // Paginated completed history
+  const page1 = ((await (
+    await tasksIndex.onRequestGet({
+      env,
+      request: new Request('http://localhost/api/tasks?kind=planner&summary=true&status=done&limit=50&offset=0'),
+    })
+  ).json()) as { data: Array<{ id: number; title: string }> }).data
+  const page2 = ((await (
+    await tasksIndex.onRequestGet({
+      env,
+      request: new Request('http://localhost/api/tasks?kind=planner&summary=true&status=done&limit=50&offset=50'),
+    })
+  ).json()) as { data: Array<{ id: number; title: string }> }).data
+  assert.equal(page1.length, 50)
+  assert.equal(page2.length, 50)
+  assert.equal(page1[0].title, 'Recent done')
+  assert.equal(
+    page1.filter((r) => page2.some((p) => p.id === r.id)).length,
+    0,
+  )
+
+  // Targeted single-record ids refresh
+  const targetId = startupRows.find((r) => r.title === 'Active pending')!.id
+  const singleRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request(`http://localhost/api/tasks?kind=planner&summary=true&ids=${targetId}`),
+  })
+  const singleRows = ((await singleRes.json()) as { data: Array<{ id: number; title: string }> }).data
+  assert.deepEqual(
+    singleRows.map((r) => ({ id: r.id, title: r.title })),
+    [{ id: targetId, title: 'Active pending' }],
+  )
+})

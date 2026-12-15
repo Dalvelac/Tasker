@@ -80,4 +80,10 @@ export type TaskFilters = {
   inbox?: boolean
   unscheduled?: boolean
   includeDone?: boolean
+  includePostponed?: boolean
+  completedSince?: string
+  completedLimit?: number
+  limit?: number
+  offset?: number
+  ids?: string
 }

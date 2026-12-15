@@ -1,11 +1,12 @@
 import { effectiveStatus } from '../../shared/planner'
 import { todayKey } from '../lib/dates'
 import { viewUrl, followLink } from '../app/routes'
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { EmptyState } from '../components/EmptyState'
 import { SectionPicker } from '../components/SectionPicker'
 import { TaskForm } from '../components/TaskForm'
 import type { Section } from '../features/sections/types'
+import { listTasks } from '../features/tasks/api'
 import type { Task, TaskInput, TaskPriority, TaskStatus } from '../features/tasks/types'
 import { sortTasks } from '../features/tasks/utils'
 import { addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey } from '../lib/dates'
@@ -26,9 +27,39 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
   const [sectionId, setSectionId] = useState<number | null>(null)
   const [status, setStatus] = useState<'all' | TaskStatus>('all')
   const [priority, setPriority] = useState<'all' | TaskPriority>('all')
-  const calendarDays = getMonthCalendarDays(month)
+  const [rangeState, setRangeState] = useState<{ rangeKey: string; rows: Task[] }>({ rangeKey: '', rows: [] })
+  const calendarDays = useMemo(() => getMonthCalendarDays(month), [month])
+  const rangeFrom = calendarDays[0]?.key ?? `${month}-01`
+  const rangeTo = calendarDays[calendarDays.length - 1]?.key ?? `${month}-31`
+  const rangeKey = `${rangeFrom}:${rangeTo}`
+
+  // Load bounded date-range tasks (including historical completed items) for the visible calendar grid.
+  useEffect(() => {
+    const controller = new AbortController()
+    void listTasks(
+      { kind: 'planner', summary: true, includeDone: true, from: rangeFrom, to: rangeTo },
+      controller.signal,
+    )
+      .then((rows) => {
+        if (!controller.signal.aborted) setRangeState({ rangeKey, rows })
+      })
+      .catch(() => {
+        /* Fallback to in-memory planner tasks if range fetch is aborted or unavailable. */
+      })
+    return () => controller.abort()
+  }, [rangeFrom, rangeTo, rangeKey, tasks])
+
+  const mergedTasks = useMemo(() => {
+    const byId = new Map<number, Task>()
+    if (rangeState.rangeKey === rangeKey) {
+      for (const task of rangeState.rows) byId.set(task.id, task)
+    }
+    for (const task of tasks) byId.set(task.id, task)
+    return [...byId.values()]
+  }, [rangeState, rangeKey, tasks])
+
   const currentMonth = monthKey()
-  const visibleTasks = tasks.filter((task) => {
+  const visibleTasks = mergedTasks.filter((task) => {
     if (!task.date) return false
     if (sectionId !== null && (task.section_id ?? -1) !== sectionId) return false
     if (status !== 'all' && effectiveStatus(task, todayKey()) !== status) return false
