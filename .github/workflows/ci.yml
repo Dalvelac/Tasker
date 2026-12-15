@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Lint, Build, Test & DB Reliability
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: 'false'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: tasker-web/package-lock.json
+
+      - name: Clean install dependencies
+        run: npm --prefix tasker-web ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck and production build
+        run: npm run build
+
+      - name: Unit, API, migration, and DB reliability tests
+        run: npm test
+
+      - name: Isolated clean setup, migration idempotency, and backup/restore round trip
+        run: |
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          node scripts/setup.mjs --skip-install --demo --persist-to "$TMP_DIR/state"
+          node scripts/db-migrate.mjs --persist-to "$TMP_DIR/state"
+          node scripts/db-backup.mjs --persist-to "$TMP_DIR/state" --out "$TMP_DIR/backups"
+          JSON_BACKUP="$(ls "$TMP_DIR"/backups/*.json | head -n 1)"
+          SQLITE_BACKUP="$(ls "$TMP_DIR"/backups/*.sqlite | head -n 1)"
+          node scripts/db-restore.mjs "$JSON_BACKUP" --persist-to "$TMP_DIR/state" --out "$TMP_DIR/safety"
+          node scripts/db-restore.mjs "$SQLITE_BACKUP" --persist-to "$TMP_DIR/state" --out "$TMP_DIR/safety"
+
+      - name: Install Playwright Chromium
+        run: npx --prefix tasker-web playwright install --with-deps chromium
+
+      - name: Browser end-to-end tests
+        run: npm run test:browser

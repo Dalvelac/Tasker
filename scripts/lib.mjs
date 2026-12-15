@@ -11,14 +11,14 @@ export const defaultPersistDir = join(webDir, '.wrangler/state')
 
 export function parseMinNode(version = process.versions.node) {
   const [major, minor] = version.split('.').map(Number)
-  return major > 22 || (major === 22 && minor >= 13)
+  return major > 22 || (major === 22 && minor >= 19)
 }
 
 export function checkEnvironment() {
   const issues = []
   if (!parseMinNode()) {
     issues.push(
-      `Node.js >= 22.13.0 is required (found v${process.versions.node}). Install Node 22.13+ from https://nodejs.org or via nvm.`,
+      `Node.js >= 22.19.0 is required (found v${process.versions.node}). Install Node 22.19+ from https://nodejs.org or via nvm.`,
     )
   }
   const npmCheck = spawnSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['--version'], {

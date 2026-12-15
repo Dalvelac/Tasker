@@ -1,0 +1,36 @@
+# Version control and CI
+.git
+.gitignore
+.github
+
+# Local databases, backups, and Wrangler state
+.wrangler
+**/.wrangler
+backups
+**/backups
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Environment and secret files
+.env
+.env.*
+.dev.vars
+.dev.vars.*
+**/.env
+**/.env.*
+**/.dev.vars
+**/.dev.vars.*
+
+# Dependencies and build/test artifacts
+node_modules
+**/node_modules
+tasker-web/dist
+**/playwright-report
+**/test-results
+*.log
+*.zip
+.DS_Store

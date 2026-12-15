@@ -5,7 +5,7 @@
   "description": "Open-source, keyboard-first personal productivity command center inspired by i3, dwm and Vim",
   "type": "module",
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "setup": "node scripts/setup.mjs",

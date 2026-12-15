@@ -2,7 +2,9 @@ services:
   tasker:
     build: .
     ports:
-      - "8788:8788"
+      # Bound to localhost by default. For remote access, put Tasker behind an
+      # authenticated reverse proxy (e.g. Cloudflare Access, Caddy/Nginx auth, or Tailscale).
+      - "${TASKER_BIND_HOST:-127.0.0.1}:${TASKER_PORT:-8788}:8788"
     volumes:
       - tasker_data:/data
     restart: unless-stopped
