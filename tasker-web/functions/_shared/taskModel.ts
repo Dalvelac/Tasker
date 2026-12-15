@@ -166,7 +166,7 @@ export function taskValues(input: Input, old?: TaskRow): TaskValues {
     source_path_key: unchangedLegacy ? null : key,
     section_id: section,
     date,
-    due_date: old && !('date' in input) ? old.due_date : date,
+    due_date: old && (!('date' in input) || input.preserveDeadline === true) ? old.due_date : date,
     start_time: start,
     end_time: end,
     duration_minutes: duration,

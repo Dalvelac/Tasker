@@ -377,7 +377,7 @@ export default function App() {
           />
         )
       case 'plan':
-        return <PlanMyDayView {...common} />
+        return <PlanMyDayView {...common} commitments={tasks} calendar={calendar} />
       case 'planner':
         return (
           <StackedPlannerView

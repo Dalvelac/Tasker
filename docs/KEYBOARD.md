@@ -90,3 +90,9 @@ Alt+G cycles through saved Smart Views. Choose one by name in the sidebar or pal
 Use Shift+F on a focused task or its **Focus** button to start a linked work session. Alt+P starts, pauses or resumes the timer, Alt+Shift+B starts a break and Alt+Shift+X ends the session after confirmation. Pick a preset or set a custom work duration. **Start break** remembers the break duration. Starting another task prompts before interrupting active work.
 
 The timer continues across navigation, reload and sleep. Session history records finished and interrupted work and breaks. **Time by task** counts elapsed work, excluding pauses and breaks. Focus history stays in the browser's local storage, separate from database backups. It stores a task ID and creation time, without copying titles or notes. Older or removed tasks outside the planner cache appear by number. Nothing is sent to a timer service.
+
+## Find a time
+
+In Plan My Day, expand **Suggested times**. Choose a planning date and working hours. Tab to a Schedule button and press Enter to accept a slot. Undo returns the original schedule. Calendar marks overlapping work, and the suggestions panel names the affected tasks.
+
+Suggestions consider unplanned tasks due or scheduled on or before that date, plus undated tasks. Earlier deadlines come first, then higher priority. The first five that fit use their estimates, defaulting to 30 minutes. Existing timed work and busy calendar events block slots. Adjacent intervals can touch. Only the latest manually synced Google window is available. If calendars are selected, sync the relevant month first. After disconnect, planning uses Tasker alone. Suggestions use the displayed snapshot and cannot reserve a slot against concurrent edits elsewhere.

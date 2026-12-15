@@ -2788,3 +2788,6 @@ kbd {
 .calendar-connect summary { cursor: pointer; font-size: 13px; }
 .calendar-connect .inline-actions { margin-block: 12px; }
 .calendar-connect label { overflow-wrap: anywhere; }
+.slot-row { display: grid; grid-template-columns: auto minmax(0,1fr) auto; gap: 12px; align-items: center; padding-block: 8px; border-bottom: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.slot-row strong { font-variant-numeric: tabular-nums; }
+.calendar-conflict { color: var(--danger); font-weight: 600; }

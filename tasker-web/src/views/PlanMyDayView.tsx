@@ -1,3 +1,5 @@
+import { TimeSuggestions } from '../components/TimeSuggestions'
+import type { CalendarConnection } from '../features/calendar/useCalendar'
 import { Dialog } from '../components/Dialog'
 import { useState, type DragEvent } from 'react'
 import { EmptyState } from '../components/EmptyState'
@@ -14,6 +16,8 @@ import {
 import { formatDateKey, todayKey } from '../lib/dates'
 
 type PlanMyDayViewProps = {
+  commitments: Task[]
+  calendar: CalendarConnection
   sections: Section[]
   tasks: Task[]
   onDeleteTask: (id: number) => Promise<void>
@@ -137,7 +141,7 @@ function CandidateGroup({
   )
 }
 
-export function PlanMyDayView({ sections, tasks, onDeleteTask, onToggleTask, onUpdateTask }: PlanMyDayViewProps) {
+export function PlanMyDayView({ commitments, calendar, sections, tasks, onDeleteTask, onToggleTask, onUpdateTask }: PlanMyDayViewProps) {
   const today = todayKey()
   const [activeDropZone, setActiveDropZone] = useState<DropZone | null>(null)
   const candidates = getPlanCandidates(tasks, today)
@@ -255,6 +259,7 @@ export function PlanMyDayView({ sections, tasks, onDeleteTask, onToggleTask, onU
         </div>
       </div>
 
+      <TimeSuggestions tasks={commitments} calendar={calendar} onUpdate={onUpdateTask} />
       {move && (
         <Dialog label="Move timed work" onClose={() => setMove(null)}>
           {moveError && <p role="alert">{moveError}</p>}

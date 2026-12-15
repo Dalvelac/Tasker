@@ -1,3 +1,4 @@
+import { commitments, conflicts } from '../features/calendar/schedule'
 import type { CalendarConnection } from '../features/calendar/useCalendar'
 import { eventTime, forDay } from '../features/calendar/google'
 import { effectiveStatus } from '../../shared/planner'
@@ -74,6 +75,8 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
     if (priority !== 'all' && task.priority !== priority) return false
     return true
   })
+  const overlapping = useMemo(() => new Set(calendarDays.flatMap(day =>
+    [...conflicts(commitments(mergedTasks, calendar.events, day.key))])), [calendarDays, mergedTasks, calendar.events])
   const selectedTasks = selectedDate ? sortTasks(visibleTasks.filter((task) => task.date === selectedDate)) : []
 
   return (
@@ -186,6 +189,7 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
                   <span className="calendar-day__number">{day.day}</span>
                   <span className="calendar-day__count">{dayTasks.length + events.length}</span>
                   <span className="calendar-day__tasks">
+                    {dayTasks.some(t => overlapping.has(t.id)) && <span className="calendar-conflict">Overlap</span>}
                     {events.slice(0, dayTasks.length ? 2 : 3).map(e => <span className="calendar-task" key={e.id} title={e.title}>
                       <span style={{ background: 'var(--accent)' }} />{eventTime(e, day.key)} {e.title}
                     </span>)}
@@ -245,6 +249,7 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
                     }
                   >
                     {task.title}
+                    {overlapping.has(task.id) && <span className="calendar-conflict"> · Overlap</span>}
                   </a>
                   <em>
                     {task.type === 'time_block' ? 'block ' : ''}
