@@ -19,6 +19,7 @@ export type ActionId =
   | 'task.openDetail'
   | 'task.moveToday'
   | 'task.moveTomorrow'
+  | 'task.moveSection'
   | 'task.clearDate'
   | 'task.priorityCycle'
   | 'task.recurrence'
@@ -49,6 +50,7 @@ export type ActionId =
   | 'pane.focusPrev'
   | 'pane.resizeGrow'
   | 'pane.resizeShrink'
+  | 'sidebar.toggle'
   | 'sidebar.toggleDensity'
   | 'theme.toggle'
 
@@ -202,6 +204,15 @@ export const actionRegistry: ActionDefinition[] = [
     scope: 'task',
     keywords: ['tomorrow', 'defer', 'schedule', 'move'],
     bindings: { default: 'M', vim: 'M', i3: 'M' },
+  },
+  {
+    id: 'task.moveSection',
+    title: 'Move task to section',
+    description: 'Assign focused task (or selection) to a section or Inbox via fuzzy picker',
+    category: 'Task',
+    scope: 'task',
+    keywords: ['section', 'project', 'move', 'file', 'triage', 'inbox'],
+    bindings: { default: 'S', vim: 'S', i3: 'S' },
   },
   {
     id: 'task.clearDate',
@@ -481,6 +492,15 @@ export const actionRegistry: ActionDefinition[] = [
   },
 
   // System / Personalization
+  {
+    id: 'sidebar.toggle',
+    title: 'Toggle sidebar visibility',
+    description: 'Show or collapse the navigation sidebar',
+    category: 'System',
+    scope: 'global',
+    keywords: ['sidebar', 'collapse', 'expand', 'navigation', 'panel'],
+    bindings: { default: 'Alt+S', vim: 'Alt+S', i3: 'Alt+S' },
+  },
   {
     id: 'sidebar.toggleDensity',
     title: 'Toggle compact density',

@@ -19,6 +19,8 @@ test('all built-in keybinding profiles have zero internal conflicts or browser-r
       const warning = lintBrowserBinding(binding)
       assert.equal(warning, null, `Profile ${profile} action ${id} has browser-reserved default ${binding}`)
     }
+    assert.equal(bindings['task.moveSection'], 'S')
+    assert.equal(bindings['sidebar.toggle'], 'Alt+S')
   }
 })
 

@@ -133,7 +133,7 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
             ))}
           </div>
           <div className="calendar-grid">
-            {calendarDays.map((day) => {
+            {calendarDays.map((day, index) => {
               const dayTasks = sortTasks(visibleTasks.filter((task) => task.date === day.key))
 
               return (
@@ -145,6 +145,27 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
                   aria-pressed={selectedDate === day.key}
                   key={day.key}
                   onClick={() => onSelect(day.key, day.key.slice(0, 7))}
+                  onKeyDown={(event) => {
+                    const delta =
+                      event.key === 'ArrowRight'
+                        ? 1
+                        : event.key === 'ArrowLeft'
+                          ? -1
+                          : event.key === 'ArrowDown'
+                            ? 7
+                            : event.key === 'ArrowUp'
+                              ? -7
+                              : 0
+                    if (!delta) return
+                    const targetIndex = index + delta
+                    if (targetIndex < 0 || targetIndex >= calendarDays.length) return
+                    event.preventDefault()
+                    const nextDay = calendarDays[targetIndex]
+                    const grid = event.currentTarget.parentElement
+                    const nextButton = grid?.children.item(targetIndex) as HTMLElement | null
+                    nextButton?.focus()
+                    onSelect(nextDay.key, nextDay.key.slice(0, 7))
+                  }}
                   type="button"
                 >
                   <span className="calendar-day__number">{day.day}</span>

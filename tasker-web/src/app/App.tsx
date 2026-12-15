@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { isActionable } from '../../shared/planner'
 import { AppShell } from '../components/AppShell'
 import { BulkActionBar } from '../components/BulkActionBar'
-import { CommandPalette } from '../components/CommandPalette'
+import { CommandPalette, type PaletteSubPage } from '../components/CommandPalette'
 import { QuickAddModal } from '../components/QuickAddModal'
 import { RecurrenceModal } from '../components/RecurrenceModal'
 import { SearchModal } from '../components/SearchModal'
@@ -54,12 +54,16 @@ export default function App() {
   const [error, setError] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [paletteTargetId, setPaletteTargetId] = useState<number | null>(null)
+  const [paletteInitialSubPage, setPaletteInitialSubPage] = useState<PaletteSubPage>(null)
   const [showCompleted, setShowCompleted] = useState(true)
   const [listening, setListening] = useState<ActionId | null>(null)
   const [, tick] = useState(0)
 
   const today = todayKey()
-  const closed = useCallback(() => setOverlay(null), [])
+  const closed = useCallback(() => {
+    setOverlay(null)
+    setPaletteInitialSubPage(null)
+  }, [])
 
   useEffect(() => {
     const update = () => tick((value) => value + 1)
@@ -156,8 +160,9 @@ export default function App() {
   }, [secondaryRouteKey, clearPaneSelection])
 
   const getTargetIdRef = useRef<() => number | null>(() => null)
-  const openPalette = useCallback(() => {
+  const openPalette = useCallback((initialSubPage: PaletteSubPage = null) => {
     setPaletteTargetId(getTargetIdRef.current())
+    setPaletteInitialSubPage(initialSubPage)
     setOverlay('palette')
   }, [])
 
@@ -398,6 +403,7 @@ export default function App() {
       activeSmartId={activeSmartId}
       sections={sections}
       config={config}
+      sidebarShortcut={bindings['sidebar.toggle']}
       onNavigate={openView}
       onUpdateConfig={updateConfig}
       onCreateSection={sectionActions.onCreateSection}
@@ -417,7 +423,7 @@ export default function App() {
           activePane={panes.activePane}
           paletteShortcut={bindings['palette.open']}
           helpShortcut={bindings['shortcuts.help']}
-          onOpenPalette={openPalette}
+          onOpenPalette={() => openPalette()}
           onOpenHelp={() => setOverlay('shortcuts')}
           onToggleSplit={() => void keyboard.executeAction('pane.toggleSplit')}
           onClearSelection={() => bulk.clearSelection(panes.activePane)}
@@ -425,7 +431,7 @@ export default function App() {
       }
     >
       <div className="hotkey-status">
-        <button className="button" type="button" onClick={openPalette}>
+        <button className="button" type="button" onClick={() => openPalette()}>
           Command Palette <kbd aria-hidden="true">{bindings['palette.open'] ?? 'Ctrl+K'}</kbd>
         </button>
         <button
@@ -546,6 +552,7 @@ export default function App() {
           focusedTask={activeTargetTask}
           selectedCount={bulk.selectedIds.size}
           currentProfile={config.keybindingProfile}
+          initialSubPage={paletteInitialSubPage}
           onClose={closed}
           onExecuteAction={(actionId) => keyboard.executeAction(actionId, activeTargetTask)}
           onQuickCreate={actions.onCreateTask}
@@ -572,7 +579,15 @@ export default function App() {
           onSwitchProfile={switchProfile}
         />
       )}
-      {overlay === 'shortcuts' && <ShortcutsOverlay bindings={bindings} onClose={closed} />}
+      {overlay === 'shortcuts' && (
+        <ShortcutsOverlay
+          bindings={bindings}
+          profile={config.keybindingProfile}
+          onSwitchProfile={switchProfile}
+          onOpenShortcutsView={() => openView('shortcuts')}
+          onClose={closed}
+        />
+      )}
       {recurrence && <RecurrenceModal task={recurrence} onClose={closed} onUpdateTask={actions.onUpdateTask} />}
     </AppShell>
   )

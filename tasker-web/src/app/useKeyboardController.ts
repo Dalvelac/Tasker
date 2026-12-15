@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { PaletteSubPage } from '../components/CommandPalette'
 import { matchKeySequence, normalizeChord } from '../features/actions/keyEngine'
 import type { ActionId } from '../features/actions/registry'
 import type { TaskerConfig } from '../features/config/types'
@@ -19,6 +20,7 @@ const taskScopedActions = new Set<ActionId>([
   'task.openDetail',
   'task.moveToday',
   'task.moveTomorrow',
+  'task.moveSection',
   'task.clearDate',
   'task.priorityCycle',
   'task.recurrence',
@@ -48,7 +50,7 @@ type UseKeyboardControllerOptions = {
   selectedIds: Set<number>
   find: (id: number) => Task | undefined
   openView: (id: ViewId) => void
-  openPalette: () => void
+  openPalette: (initialSubPage?: PaletteSubPage) => void
   setShowCompleted: (updater: (prev: boolean) => boolean) => void
   undoLast: () => Promise<void>
   onToggleTask: (id: number, seen?: Task) => Promise<void>
@@ -206,6 +208,9 @@ export function useKeyboardController({
           if (hasSelection) await handleBulkAction('reschedule', { date: addDays(today, 1) }).catch(() => {})
           else if (actual) await onUpdateTask(actual.id, { date: addDays(today, 1) }).catch(() => {})
           return
+        case 'task.moveSection':
+          if (hasSelection || actual) openPalette({ kind: 'move-section' })
+          return
         case 'task.clearDate':
           if (hasSelection) await handleBulkAction('clear_date').catch(() => {})
           else if (actual) await onUpdateTask(actual.id, clearTaskSchedulePatch(actual)).catch(() => {})
@@ -306,6 +311,15 @@ export function useKeyboardController({
           return
         case 'pane.resizeShrink':
           resizeSplit(-0.05)
+          return
+        case 'sidebar.toggle':
+          updateConfig((prev) => ({
+            ...prev,
+            sidebar: {
+              ...prev.sidebar,
+              collapsed: !prev.sidebar.collapsed,
+            },
+          }))
           return
         case 'sidebar.toggleDensity':
           updateConfig((prev) => ({

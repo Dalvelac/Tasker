@@ -12,13 +12,15 @@ import { useSearch } from '../features/tasks/useSearch'
 import { addDays, todayKey } from '../lib/dates'
 import { Dialog } from './Dialog'
 
-type SubPage =
+export type PaletteSubPage =
   | null
   | { kind: 'move-section' }
   | { kind: 'set-priority' }
   | { kind: 'reschedule' }
   | { kind: 'secondary-pane' }
   | { kind: 'profile' }
+
+type SubPage = PaletteSubPage
 
 type PaletteItem = {
   id: string
@@ -39,6 +41,7 @@ type CommandPaletteProps = {
   focusedTask: Task | null
   selectedCount: number
   currentProfile: KeybindingProfile
+  initialSubPage?: SubPage
   onClose: () => void
   onExecuteAction: (actionId: ActionId) => void | Promise<void>
   onQuickCreate: (input: TaskInput) => Promise<void>
@@ -57,6 +60,7 @@ export function CommandPalette({
   focusedTask,
   selectedCount,
   currentProfile,
+  initialSubPage = null,
   onClose,
   onExecuteAction,
   onQuickCreate,
@@ -67,7 +71,7 @@ export function CommandPalette({
   onSwitchProfile,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
-  const [subPage, setSubPage] = useState<SubPage>(null)
+  const [subPage, setSubPage] = useState<SubPage>(initialSubPage)
   const [activeIndex, setActiveIndex] = useState(0)
   const [error, setError] = useState('')
   const frecency = useMemo(() => loadFrecency(), [])
@@ -251,8 +255,14 @@ export function CommandPalette({
 
     // Contextual nested commands when a task is focused or selected
     if (hasTarget && (prefix === null || prefix === '>')) {
-      const contextual: Array<{ id: string; title: string; keywords: string[]; next: SubPage }> = [
-        { id: 'ctx.move', title: 'Move to section ›', keywords: ['section', 'project', 'move', 'inbox'], next: { kind: 'move-section' } },
+      const contextual: Array<{ id: string; title: string; keywords: string[]; next: SubPage; shortcut?: string | null }> = [
+        {
+          id: 'ctx.move',
+          title: 'Move to section ›',
+          keywords: ['section', 'project', 'move', 'inbox'],
+          next: { kind: 'move-section' },
+          shortcut: bindings['task.moveSection'],
+        },
         { id: 'ctx.priority', title: 'Set priority ›', keywords: ['priority', 'urgent', 'high', 'low'], next: { kind: 'set-priority' } },
         { id: 'ctx.reschedule', title: 'Reschedule task ›', keywords: ['date', 'schedule', 'tomorrow', 'today', 'defer'], next: { kind: 'reschedule' } },
       ]
@@ -263,6 +273,7 @@ export function CommandPalette({
           id: c.id,
           group: `Context (${targetLabel})`,
           title: c.title,
+          shortcut: c.shortcut,
           score: base + frecencyBoost(c.id, frecency),
           run: () => {
             recordCommandUse(c.id)
@@ -312,7 +323,7 @@ export function CommandPalette({
 
       // All registry actions
       for (const action of actionRegistry) {
-        if (action.id === 'palette.open') continue
+        if (action.id === 'palette.open' || action.id === 'task.moveSection') continue
         if (action.scope === 'task' && !hasTarget) continue
         if (action.scope === 'selection' && selectedCount === 0) continue
         const base = cleanQuery

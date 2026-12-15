@@ -23,6 +23,7 @@ type SidebarProps = {
   activeSmartId: string | null
   sections: Section[]
   config: TaskerConfig
+  sidebarShortcut?: string | null
   onNavigate: (view: ViewId) => void
   onUpdateConfig: (updater: (prev: TaskerConfig) => TaskerConfig) => void
   onCreateSection: (input: SectionInput) => Promise<void>
@@ -38,6 +39,7 @@ export function Sidebar({
   activeSmartId,
   sections,
   config,
+  sidebarShortcut,
   onNavigate,
   onUpdateConfig,
   onCreateSection,
@@ -157,7 +159,7 @@ export function Sidebar({
         <button
           className="icon-button sidebar__collapse-btn"
           type="button"
-          title="Close sidebar"
+          title={`Close sidebar${sidebarShortcut ? ` (${sidebarShortcut})` : ''}`}
           aria-label="Close sidebar"
           onClick={() =>
             onUpdateConfig((prev) => ({

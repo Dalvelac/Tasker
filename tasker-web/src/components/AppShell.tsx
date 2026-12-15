@@ -11,6 +11,7 @@ type AppShellProps = {
   activeSmartId: string | null
   sections: Section[]
   config: TaskerConfig
+  sidebarShortcut?: string | null
   children: ReactNode
   statusBar?: ReactNode
   onNavigate: (view: ViewId) => void
@@ -26,6 +27,7 @@ export function AppShell({
   activeSmartId,
   sections,
   config,
+  sidebarShortcut,
   children,
   statusBar,
   onNavigate,
@@ -54,6 +56,7 @@ export function AppShell({
         activeSmartId={activeSmartId}
         sections={sections}
         config={config}
+        sidebarShortcut={sidebarShortcut}
         onNavigate={onNavigate}
         onUpdateConfig={onUpdateConfig}
         onCreateSection={onCreateSection}
@@ -65,7 +68,7 @@ export function AppShell({
           <button
             className="icon-button sidebar-reopen-btn"
             type="button"
-            title="Open sidebar"
+            title={`Open sidebar${sidebarShortcut ? ` (${sidebarShortcut})` : ''}`}
             aria-label="Open sidebar"
             onClick={() =>
               onUpdateConfig((prev) => ({
