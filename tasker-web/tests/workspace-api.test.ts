@@ -889,3 +889,185 @@ test('planner list query bounds startup payload, supports date ranges, paginatio
     [{ id: targetId, title: 'Active pending' }],
   )
 })
+
+test('merge identity treats distinct create_keys and mapped relationships as distinct records', async (t) => {
+  const source = makeEnv(t)
+  const local = makeEnv(t)
+  for (const [where, owner] of [
+    [source, 'Source'],
+    [local, 'Local'],
+  ] as const) {
+    where.db.prepare("INSERT INTO tasks(id, title, kind) VALUES (1, ?, 'note')").run(`${owner} note`)
+    where.db
+      .prepare(
+        "INSERT INTO tasks(id, title, create_key, linked_note_id, created_at) VALUES (2, 'Read note', ?, 1, '2026-03-01 09:00:00')",
+      )
+      .run(`${owner}-key`)
+  }
+
+  const archive = ((await (
+    await dataExport.onRequestGet({ env: source.env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: Record<string, unknown> }).data
+
+  // Dry-run must predict the exact same inserted, skipped, and remapped results as the actual merge.
+  const dryRes = await dataImport.onRequestPost({
+    env: local.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...archive, mode: 'merge', dryRun: true }),
+    }),
+  })
+  assert.equal(dryRes.status, 200)
+  const dryData = ((await dryRes.json()) as {
+    data: { inserted: { tasks: number }; skipped: { tasks: number }; remapped: { tasks: Record<string, number> } }
+  }).data
+  assert.equal(dryData.inserted.tasks, 2)
+  assert.equal(dryData.skipped.tasks, 0)
+
+  const mergeRes = await dataImport.onRequestPost({
+    env: local.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...archive, mode: 'merge' }),
+    }),
+  })
+  assert.equal(mergeRes.status, 200)
+  const mergeData = ((await mergeRes.json()) as {
+    data: { inserted: { tasks: number }; skipped: { tasks: number }; remapped: { tasks: Record<string, number> } }
+  }).data
+  assert.deepEqual(mergeData.inserted, dryData.inserted)
+  assert.deepEqual(mergeData.skipped, dryData.skipped)
+  assert.deepEqual(mergeData.remapped, dryData.remapped)
+
+  const pairs = local.db
+    .prepare(
+      'SELECT t.create_key AS k, n.title AS title FROM tasks t JOIN tasks n ON t.linked_note_id = n.id ORDER BY t.create_key',
+    )
+    .all() as Array<{ k: string; title: string }>
+  assert.deepEqual(
+    pairs.map((row) => [row.k, row.title]),
+    [
+      ['Local-key', 'Local note'],
+      ['Source-key', 'Source note'],
+    ],
+  )
+})
+
+test('repeated merges of keyless backups are idempotent while preserving legitimate identical-looking tasks and relationships', async (t) => {
+  const source = makeEnv(t)
+  const local = makeEnv(t)
+  // Source has a remapped keyless task, two legitimate identical-looking keyless tasks, and a parent->child + tag chain.
+  source.db.exec(`
+    INSERT INTO tags(id, name, color) VALUES (1, 'errands', '#22C55E');
+    INSERT INTO tasks(id, title, created_at) VALUES (1, 'Source errand', '2026-03-01 09:00:00');
+    INSERT INTO tasks(id, title, created_at) VALUES (2, 'Buy milk', '2026-03-01 09:00:00');
+    INSERT INTO tasks(id, title, created_at) VALUES (3, 'Buy milk', '2026-03-01 09:00:00');
+    INSERT INTO tasks(id, title, parent_task_id, created_at) VALUES (4, 'Child errand', 1, '2026-03-01 09:05:00');
+    INSERT INTO task_tags(task_id, tag_id) VALUES (4, 1);
+  `)
+  local.db.exec(`
+    INSERT INTO tags(id, name, color) VALUES (1, 'local-only', '#F59E0B');
+    INSERT INTO tasks(id, title, created_at) VALUES (1, 'Local errand', '2026-03-01 09:00:00');
+  `)
+
+  const archive = ((await (
+    await dataExport.onRequestGet({ env: source.env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: Record<string, unknown> }).data
+
+  // First merge inserts all 4 source tasks (remapping #1) and preserves both identical-looking 'Buy milk' tasks
+  const first = await dataImport.onRequestPost({
+    env: local.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...archive, mode: 'merge' }),
+    }),
+  })
+  assert.equal(first.status, 200)
+  const firstData = ((await first.json()) as {
+    data: { inserted: { tasks: number; task_tags: number }; skipped: { tasks: number } }
+  }).data
+  assert.equal(firstData.inserted.tasks, 4)
+  assert.equal(firstData.inserted.task_tags, 1)
+
+  // Verify child errand points to remapped 'Source errand' (NOT 'Local errand') and keeps its 'errands' tag
+  const parentCheck = local.db
+    .prepare("SELECT p.title AS parentTitle FROM tasks c JOIN tasks p ON c.parent_task_id = p.id WHERE c.title = 'Child errand'")
+    .get() as { parentTitle: string } | undefined
+  assert.equal(parentCheck?.parentTitle, 'Source errand')
+
+  // Second merge of the exact same backup must create zero duplicates (even via dry-run!)
+  const secondDry = await dataImport.onRequestPost({
+    env: local.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...archive, mode: 'merge', dryRun: true }),
+    }),
+  })
+  assert.equal(secondDry.status, 200)
+  const secondDryData = ((await secondDry.json()) as {
+    data: { inserted: { tasks: number; task_tags: number }; skipped: { tasks: number; task_tags: number } }
+  }).data
+  assert.equal(secondDryData.inserted.tasks, 0)
+  assert.equal(secondDryData.skipped.tasks, 4)
+
+  const second = await dataImport.onRequestPost({
+    env: local.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...archive, mode: 'merge' }),
+    }),
+  })
+  assert.equal(second.status, 200)
+  const secondData = ((await second.json()) as {
+    data: { inserted: { tasks: number; task_tags: number }; skipped: { tasks: number; task_tags: number } }
+  }).data
+  assert.equal(secondData.inserted.tasks, 0)
+  assert.equal(secondData.skipped.tasks, 4)
+  assert.equal(secondData.inserted.task_tags, 0)
+  assert.equal(secondData.skipped.task_tags, 1)
+
+  const titles = local.db
+    .prepare('SELECT title FROM tasks ORDER BY id ASC')
+    .all()
+    .map((row) => String(row.title))
+  assert.deepEqual(titles, ['Local errand', 'Buy milk', 'Buy milk', 'Child errand', 'Source errand'])
+
+  // Ambiguous identity (create_key and path point to different existing records) is rejected with 409
+  const ambig = makeEnv(t)
+  ambig.db.exec(`
+    INSERT INTO tasks(id, title, kind, section_id, source_path, source_path_key, create_key)
+      VALUES (10, 'Note A', 'note', 1, 'A.md', 'a.md', 'key-a');
+    INSERT INTO tasks(id, title, kind, section_id, source_path, source_path_key, create_key)
+      VALUES (11, 'Note B', 'note', 1, 'B.md', 'b.md', 'key-b');
+  `)
+  const ambigRes = await dataImport.onRequestPost({
+    env: ambig.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        format: 'tasker-backup-v1',
+        mode: 'merge',
+        tables: {
+          sections: [],
+          tags: [],
+          task_tags: [],
+          tasks: [
+            {
+              id: 99,
+              title: 'Note A',
+              kind: 'note',
+              section_id: 1,
+              source_path: 'B.md',
+              source_path_key: 'b.md',
+              create_key: 'key-a',
+            },
+          ],
+        },
+      }),
+    }),
+  })
+  assert.equal(ambigRes.status, 409)
+  const ambigBody = (await ambigRes.json()) as { error: string; conflicts: Array<{ resolution: string }> }
+  assert.match(ambigBody.error, /conflict/i)
+  assert.equal(ambigBody.conflicts[0]?.resolution, 'rejected')
+})

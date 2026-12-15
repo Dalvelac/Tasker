@@ -95,7 +95,7 @@ function buildStagedJsonDatabase(stagedPath, validatedPath, jsonPath) {
     db.exec('PRAGMA foreign_keys = OFF;')
     db.exec('BEGIN;')
     try {
-      for (const table of ['task_tags', 'task_changes', 'tasks', 'tags', 'sections']) {
+      for (const table of ['task_tags', 'task_changes', 'import_identities', 'tasks', 'tags', 'sections']) {
         db.exec(`DELETE FROM ${table};`)
       }
       const insertRows = (table, rows) => {

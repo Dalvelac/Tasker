@@ -124,21 +124,58 @@ type ExistingTaskRow = {
   source_path_key: string | null;
   section_id: number | null;
   date: string | null;
+  due_date: string | null;
   start_time: string | null;
   end_time: string | null;
+  duration_minutes: number | null;
   priority: string;
   status: string;
   type: string;
-  kind: string;
+  is_all_day: number;
+  day_period: string | null;
+  recurrence_rule: string | null;
+  recurrence_type: string | null;
+  recurrence_interval: number | null;
+  recurrence_days: string | null;
+  recurrence_until: string | null;
+  parent_task_id: number | null;
   created_at: string;
-  create_key: string | null;
+  updated_at: string;
+  completed_at: string | null;
+  kind: string;
+  linked_note_id: number | null;
   spawned_by: number | null;
+  anchor_day: number | null;
+  revision: number;
+  change_token: string | null;
+  create_key: string | null;
   deleted: number;
+  sort_order: number;
 };
 
 type ExistingTaskTagRow = {
   task_id: number;
   tag_id: number;
+};
+
+type ExistingImportIdentityRow = {
+  entity_type: string;
+  fingerprint: string;
+  target_id: number;
+};
+
+type ResolvedTaskRef = {
+  known: boolean;
+  targetId: number | null;
+  token: string | null;
+};
+
+type ResolvedTaskRelations = {
+  mappedSectionId: number | null;
+  parent: ResolvedTaskRef;
+  linkedNote: ResolvedTaskRef;
+  spawnedBy: ResolvedTaskRef;
+  mappedTagIds: number[];
 };
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -533,30 +570,174 @@ function validateBackupStructure(
   };
 }
 
+function encodeUtf8(text: string): Uint8Array<ArrayBuffer> {
+  if (typeof TextEncoder === 'function') {
+    const encoded = new TextEncoder().encode(text);
+    const out = new Uint8Array(new ArrayBuffer(encoded.byteLength));
+    out.set(encoded);
+    return out;
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i < text.length; i += 1) {
+    const cp = text.codePointAt(i)!;
+    if (cp > 0xffff) i += 1;
+    if (cp <= 0x7f) {
+      bytes.push(cp);
+    } else if (cp <= 0x7ff) {
+      bytes.push(0xc0 | (cp >> 6), 0x80 | (cp & 0x3f));
+    } else if (cp <= 0xffff) {
+      bytes.push(0xe0 | (cp >> 12), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      bytes.push(
+        0xf0 | (cp >> 18),
+        0x80 | ((cp >> 12) & 0x3f),
+        0x80 | ((cp >> 6) & 0x3f),
+        0x80 | (cp & 0x3f),
+      );
+    }
+  }
+  const out = new Uint8Array(new ArrayBuffer(bytes.length));
+  out.set(bytes);
+  return out;
+}
+
+async function computeFingerprint(payload: unknown): Promise<string> {
+  const bytes = encodeUtf8(JSON.stringify(payload));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function orderTasksByDependencies(
+  tasks: Record<string, unknown>[],
+  taskById: Map<number, Record<string, unknown>>,
+): Record<string, unknown>[] {
+  const inDegree = new Map<number, number>();
+  const dependents = new Map<number, Set<number>>();
+  const kindRank = (row: Record<string, unknown>) =>
+    ((row.kind as string | undefined) ?? 'task') === 'note' ? 0 : 1;
+
+  for (const row of tasks) {
+    const id = row.id as number;
+    inDegree.set(id, 0);
+    dependents.set(id, new Set());
+  }
+
+  for (const row of tasks) {
+    const id = row.id as number;
+    const refs = new Set<number>();
+    for (const col of ['parent_task_id', 'linked_note_id', 'spawned_by'] as const) {
+      const refId = asOptionalPositiveInt(row[col]) ?? null;
+      if (refId !== null && refId !== id && taskById.has(refId)) {
+        refs.add(refId);
+      }
+    }
+    inDegree.set(id, refs.size);
+    for (const depId of refs) {
+      dependents.get(depId)!.add(id);
+    }
+  }
+
+  const ready: number[] = [];
+  for (const [id, deg] of inDegree.entries()) {
+    if (deg === 0) ready.push(id);
+  }
+  const sortReady = () => {
+    ready.sort((a, b) => {
+      const ra = kindRank(taskById.get(a)!);
+      const rb = kindRank(taskById.get(b)!);
+      return ra !== rb ? ra - rb : a - b;
+    });
+  };
+  sortReady();
+
+  const ordered: Record<string, unknown>[] = [];
+  const emitted = new Set<number>();
+  while (ready.length > 0) {
+    const id = ready.shift()!;
+    emitted.add(id);
+    ordered.push(taskById.get(id)!);
+    let added = false;
+    for (const nextId of dependents.get(id) ?? []) {
+      const nextDeg = (inDegree.get(nextId) ?? 1) - 1;
+      inDegree.set(nextId, nextDeg);
+      if (nextDeg === 0) {
+        ready.push(nextId);
+        added = true;
+      }
+    }
+    if (added) sortReady();
+  }
+
+  if (ordered.length < tasks.length) {
+    const remaining = tasks
+      .filter((row) => !emitted.has(row.id as number))
+      .sort((a, b) => Number(a.id) - Number(b.id));
+    ordered.push(...remaining);
+  }
+
+  return ordered;
+}
+
+function sameNumberArray(left: number[], right: number[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    if (left[i] !== right[i]) return false;
+  }
+  return true;
+}
+
 function isSameTaskRecord(
   incoming: Record<string, unknown>,
   existing: ExistingTaskRow,
-  mappedSectionId: number | null,
+  resolved: ResolvedTaskRelations,
+  existingTagIds: number[],
 ): boolean {
+  const incomingCreateKey = typeof incoming.create_key === 'string' ? incoming.create_key : null;
+  if (incomingCreateKey !== (existing.create_key ?? null)) return false;
+
   const incomingKind = (incoming.kind as string | undefined) ?? 'task';
   const incomingPriority = (incoming.priority as string | undefined) ?? 'normal';
   const incomingStatus = (incoming.status as string | undefined) ?? 'pending';
   const incomingType = (incoming.type as string | undefined) ?? 'task';
   const incomingDeleted = asOptionalFlag(incoming.deleted, 0) ?? 0;
+  const incomingAllDay = asOptionalFlag(incoming.is_all_day, 0) ?? 0;
+  const incomingSortOrder = asOptionalInt(incoming.sort_order) ?? 0;
 
   if (incomingKind !== existing.kind) return false;
   if (incoming.title !== existing.title) return false;
   if ((incoming.notes ?? null) !== (existing.notes ?? null)) return false;
   if ((incoming.source_path ?? null) !== (existing.source_path ?? null)) return false;
-  if (mappedSectionId !== (existing.section_id ?? null)) return false;
+  if ('source_path_key' in incoming && (incoming.source_path_key ?? null) !== (existing.source_path_key ?? null)) {
+    return false;
+  }
+  if (resolved.mappedSectionId !== (existing.section_id ?? null)) return false;
   if ((incoming.date ?? null) !== (existing.date ?? null)) return false;
+  if ('due_date' in incoming && (incoming.due_date ?? null) !== (existing.due_date ?? null)) return false;
   if ((incoming.start_time ?? null) !== (existing.start_time ?? null)) return false;
   if ((incoming.end_time ?? null) !== (existing.end_time ?? null)) return false;
+  if ((incoming.duration_minutes ?? null) !== (existing.duration_minutes ?? null)) return false;
   if (incomingPriority !== existing.priority) return false;
   if (incomingStatus !== existing.status) return false;
   if (incomingType !== existing.type) return false;
+  if (incomingAllDay !== (existing.is_all_day ? 1 : 0)) return false;
+  if ((incoming.day_period ?? null) !== (existing.day_period ?? null)) return false;
+  if ((incoming.recurrence_rule ?? null) !== (existing.recurrence_rule ?? null)) return false;
+  if ((incoming.recurrence_type ?? null) !== (existing.recurrence_type ?? null)) return false;
+  if ((incoming.recurrence_interval ?? null) !== (existing.recurrence_interval ?? null)) return false;
+  if ((incoming.recurrence_days ?? null) !== (existing.recurrence_days ?? null)) return false;
+  if ((incoming.recurrence_until ?? null) !== (existing.recurrence_until ?? null)) return false;
+  if ((incoming.anchor_day ?? null) !== (existing.anchor_day ?? null)) return false;
+  if ((incoming.completed_at ?? null) !== (existing.completed_at ?? null)) return false;
   if (incomingDeleted !== (existing.deleted ? 1 : 0)) return false;
+  if ('sort_order' in incoming && incomingSortOrder !== (existing.sort_order ?? 0)) return false;
   if (typeof incoming.created_at === 'string' && incoming.created_at !== existing.created_at) return false;
+
+  // Compare mapped relationships so distinct tasks sharing scalar fields never collapse together.
+  if (resolved.parent.known && resolved.parent.targetId !== (existing.parent_task_id ?? null)) return false;
+  if (resolved.linkedNote.known && resolved.linkedNote.targetId !== (existing.linked_note_id ?? null)) return false;
+  if (resolved.spawnedBy.known && resolved.spawnedBy.targetId !== (existing.spawned_by ?? null)) return false;
+  if (!sameNumberArray(resolved.mappedTagIds, existingTagIds)) return false;
+
   return true;
 }
 
@@ -642,6 +823,7 @@ export async function onRequestPost(context: AppContext) {
       context.env.DB.prepare('UPDATE tasks SET parent_task_id = NULL, linked_note_id = NULL, spawned_by = NULL'),
       context.env.DB.prepare('DELETE FROM task_tags'),
       context.env.DB.prepare('DELETE FROM task_changes'),
+      context.env.DB.prepare('DELETE FROM import_identities'),
       context.env.DB.prepare('DELETE FROM tasks'),
       context.env.DB.prepare('DELETE FROM tags'),
       context.env.DB.prepare('DELETE FROM sections'),
@@ -702,19 +884,23 @@ export async function onRequestPost(context: AppContext) {
   }
 
   // Merge mode: read current destination state and compute collision-safe identity mapping.
-  const [secRes, tagRes, taskRes, taskTagRes] = await context.env.DB.batch([
+  const [secRes, tagRes, taskRes, taskTagRes, identityRes] = await context.env.DB.batch([
     context.env.DB.prepare('SELECT id, name, slug, create_key FROM sections'),
     context.env.DB.prepare('SELECT id, name, color FROM tags'),
-    context.env.DB.prepare(
-      'SELECT id, title, notes, source_path, source_path_key, section_id, date, start_time, end_time, priority, status, type, kind, created_at, create_key, spawned_by, deleted FROM tasks',
-    ),
+    context.env.DB.prepare(`SELECT ${taskColumnsList.join(', ')} FROM tasks`),
     context.env.DB.prepare('SELECT task_id, tag_id FROM task_tags'),
+    context.env.DB.prepare('SELECT entity_type, fingerprint, target_id FROM import_identities'),
   ]);
 
   const existingSections = secRes.results as ExistingSectionRow[];
   const existingTags = tagRes.results as ExistingTagRow[];
   const existingTasks = taskRes.results as ExistingTaskRow[];
   const existingTaskTags = taskTagRes.results as ExistingTaskTagRow[];
+  const existingIdentityRows = identityRes.results as ExistingImportIdentityRow[];
+  const existingIdentities = new Map<string, number>();
+  for (const row of existingIdentityRows) {
+    existingIdentities.set(`${row.entity_type}:${row.fingerprint}`, row.target_id);
+  }
 
   const inserted: TableCounts = { sections: 0, tasks: 0, tags: 0, task_tags: 0 };
   const skipped: TableCounts = { sections: 0, tasks: 0, tags: 0, task_tags: 0 };
@@ -761,6 +947,16 @@ export async function onRequestPost(context: AppContext) {
         table: 'sections',
         sourceId,
         reason: `Section slug "${slug}" and create_key "${createKey}" match different existing sections.`,
+        resolution: 'rejected',
+      });
+      continue;
+    }
+    if (bySlug && createKey !== null && bySlug.create_key !== null && bySlug.create_key !== createKey) {
+      blockingConflicts.push({
+        table: 'sections',
+        sourceId,
+        targetId: bySlug.id,
+        reason: `Section slug "${slug}" conflicts with existing section #${bySlug.id} having a different create_key.`,
         resolution: 'rejected',
       });
       continue;
@@ -828,7 +1024,29 @@ export async function onRequestPost(context: AppContext) {
     inserted.tags += 1;
   }
 
-  // 3. Tasks & notes identity mapping
+  // Pre-index existing and incoming task->tag associations now that tagIdMap is complete.
+  const existingTagIdsByTaskId = new Map<number, number[]>();
+  for (const row of existingTaskTags) {
+    const list = existingTagIdsByTaskId.get(row.task_id) ?? [];
+    list.push(row.tag_id);
+    existingTagIdsByTaskId.set(row.task_id, list);
+  }
+  for (const list of existingTagIdsByTaskId.values()) list.sort((a, b) => a - b);
+
+  const incomingMappedTagIdsBySourceTaskId = new Map<number, number[]>();
+  for (const row of taskTags) {
+    const rawTaskId = row.task_id as number;
+    const rawTagId = row.tag_id as number;
+    const mappedTagId = tagIdMap.get(rawTagId) ?? (existingTagsById.has(rawTagId) ? rawTagId : null);
+    if (mappedTagId !== null) {
+      const list = incomingMappedTagIdsBySourceTaskId.get(rawTaskId) ?? [];
+      list.push(mappedTagId);
+      incomingMappedTagIdsBySourceTaskId.set(rawTaskId, list);
+    }
+  }
+  for (const list of incomingMappedTagIdsBySourceTaskId.values()) list.sort((a, b) => a - b);
+
+  // 3. Tasks & notes identity mapping (ordered topologically so notes & parent records resolve first)
   const existingTasksById = new Map<number, ExistingTaskRow>();
   const existingTasksByCreateKey = new Map<string, ExistingTaskRow>();
   const existingNotesByPath = new Map<string, ExistingTaskRow>();
@@ -866,9 +1084,26 @@ export async function onRequestPost(context: AppContext) {
     row: Record<string, unknown>;
     mappedSectionId: number | null;
     deleted: number;
+    fingerprint: string;
   };
   const plannedTaskInserts: PlannedTaskInsert[] = [];
-  const orderedTasks = [...tasks].sort((a, b) => Number(a.id) - Number(b.id));
+  const orderedTasks = orderTasksByDependencies(tasks, validated.data.taskById);
+
+  const resolvePlannedRef = (rawRef: number | null): ResolvedTaskRef => {
+    if (rawRef === null) return { known: true, targetId: null, token: null };
+    if (taskIdMap.has(rawRef)) {
+      const targetId = taskIdMap.get(rawRef)!;
+      return { known: true, targetId, token: `target:${targetId}` };
+    }
+    if (validated.data.taskById.has(rawRef)) {
+      // Only reached when incoming tasks form a reference cycle.
+      return { known: false, targetId: null, token: `raw:${rawRef}` };
+    }
+    if (existingTasksById.has(rawRef)) {
+      return { known: true, targetId: rawRef, token: `target:${rawRef}` };
+    }
+    return { known: true, targetId: null, token: `missing:${rawRef}` };
+  };
 
   for (const row of orderedTasks) {
     const sourceId = row.id as number;
@@ -900,8 +1135,34 @@ export async function onRequestPost(context: AppContext) {
           ? notePathKey(row.source_path)
           : null;
 
-    // Check idempotency key match
+    const rawParent = asOptionalPositiveInt(row.parent_task_id) ?? null;
+    const rawLinked = asOptionalPositiveInt(row.linked_note_id) ?? null;
+    const rawSpawned = asOptionalPositiveInt(row.spawned_by) ?? null;
+    const resolvedRelations: ResolvedTaskRelations = {
+      mappedSectionId,
+      parent: resolvePlannedRef(rawParent),
+      linkedNote: resolvePlannedRef(rawLinked),
+      spawnedBy: resolvePlannedRef(rawSpawned),
+      mappedTagIds: incomingMappedTagIdsBySourceTaskId.get(sourceId) ?? [],
+    };
+
+    // 3a. Check idempotency key and normalized vault note path collisions
     const byKey = createKey ? existingTasksByCreateKey.get(createKey) : undefined;
+    const pathKeyComposite =
+      mappedSectionId !== null && rawPathKey !== null ? `${mappedSectionId}:${rawPathKey}` : null;
+    const byPath = pathKeyComposite ? existingNotesByPath.get(pathKeyComposite) : undefined;
+
+    if (byKey && byPath && byKey.id !== byPath.id) {
+      blockingConflicts.push({
+        table: 'tasks',
+        sourceId,
+        targetId: byKey.id,
+        reason: `Ambiguous identity: create_key "${createKey}" matches record #${byKey.id}, while path "${String(row.source_path ?? rawPathKey)}" matches record #${byPath.id}.`,
+        resolution: 'rejected',
+      });
+      continue;
+    }
+
     if (byKey) {
       if (byKey.kind !== incomingKind) {
         blockingConflicts.push({
@@ -918,11 +1179,17 @@ export async function onRequestPost(context: AppContext) {
       continue;
     }
 
-    // Check vault note normalized path collision in mapped section
-    const pathKeyComposite =
-      mappedSectionId !== null && rawPathKey !== null ? `${mappedSectionId}:${rawPathKey}` : null;
-    const byPath = pathKeyComposite ? existingNotesByPath.get(pathKeyComposite) : undefined;
     if (byPath) {
+      if (createKey !== null && byPath.create_key !== null && createKey !== byPath.create_key) {
+        blockingConflicts.push({
+          table: 'tasks',
+          sourceId,
+          targetId: byPath.id,
+          reason: `Note "${String(row.source_path ?? row.title)}" collides with existing note #${byPath.id} having a different create_key.`,
+          resolution: 'rejected',
+        });
+        continue;
+      }
       if (
         byPath.kind === incomingKind &&
         byPath.title === row.title &&
@@ -943,15 +1210,76 @@ export async function onRequestPost(context: AppContext) {
       continue;
     }
 
-    // Check exact existing record match (re-importing an unchanged backup)
+    // 3b. Compute deterministic provenance fingerprint (includes source_id, scalar fields, and mapped relationships)
+    const fingerprint = await computeFingerprint({
+      v: 1,
+      source_id: sourceId,
+      kind: incomingKind,
+      title: row.title,
+      notes: row.notes ?? null,
+      source_path: row.source_path ?? null,
+      source_path_key: rawPathKey,
+      section_id: mappedSectionId,
+      date: row.date ?? null,
+      due_date: row.due_date ?? null,
+      start_time: row.start_time ?? null,
+      end_time: row.end_time ?? null,
+      duration_minutes: row.duration_minutes ?? null,
+      priority: (row.priority as string | undefined) ?? 'normal',
+      status: (row.status as string | undefined) ?? 'pending',
+      type: (row.type as string | undefined) ?? 'task',
+      is_all_day: asOptionalFlag(row.is_all_day, 0) ?? 0,
+      day_period: row.day_period ?? null,
+      recurrence_rule: row.recurrence_rule ?? null,
+      recurrence_type: row.recurrence_type ?? null,
+      recurrence_interval: row.recurrence_interval ?? null,
+      recurrence_days: row.recurrence_days ?? null,
+      recurrence_until: row.recurrence_until ?? null,
+      created_at: row.created_at ?? null,
+      completed_at: row.completed_at ?? null,
+      anchor_day: row.anchor_day ?? null,
+      create_key: createKey,
+      deleted: incomingDeleted,
+      sort_order: asOptionalInt(row.sort_order) ?? 0,
+      parent: resolvedRelations.parent.token,
+      linked_note: resolvedRelations.linkedNote.token,
+      spawned_by: resolvedRelations.spawnedBy.token,
+      tags: resolvedRelations.mappedTagIds,
+    });
+
+    // Check stable provenance mapping from earlier imports (prevents duplicating remapped keyless tasks).
+    const priorTargetId = existingIdentities.get(`task:${fingerprint}`);
+    if (priorTargetId !== undefined) {
+      const priorRecord = existingTasksById.get(priorTargetId);
+      if (priorRecord) {
+        if (priorRecord.kind !== incomingKind) {
+          blockingConflicts.push({
+            table: 'tasks',
+            sourceId,
+            targetId: priorRecord.id,
+            reason: `Previously imported record #${priorRecord.id} changed kind from "${incomingKind}" to "${priorRecord.kind}".`,
+            resolution: 'rejected',
+          });
+          continue;
+        }
+        taskIdMap.set(sourceId, priorRecord.id);
+        skipped.tasks += 1;
+        continue;
+      }
+    }
+
+    // 3c. Check exact existing record match at the same numeric ID (fields, create_key, and mapped relationships)
     const byId = existingTasksById.get(sourceId);
-    if (byId && isSameTaskRecord(row, byId, mappedSectionId)) {
+    if (
+      byId &&
+      isSameTaskRecord(row, byId, resolvedRelations, existingTagIdsByTaskId.get(byId.id) ?? [])
+    ) {
       taskIdMap.set(sourceId, byId.id);
       skipped.tasks += 1;
       continue;
     }
 
-    // Otherwise insert as a new record; remap ID if numeric ID collides with an unrelated local row.
+    // 3d. Otherwise insert as a new record; remap ID if numeric ID collides with an unrelated local row.
     let targetId = sourceId;
     if (usedTaskIds.has(targetId)) {
       targetId = nextTaskId;
@@ -968,27 +1296,46 @@ export async function onRequestPost(context: AppContext) {
     usedTaskIds.add(targetId);
     taskIdMap.set(sourceId, targetId);
     targetKindById.set(targetId, incomingKind);
-    if (pathKeyComposite) {
-      existingNotesByPath.set(pathKeyComposite, {
-        id: targetId,
-        title: String(row.title),
-        notes: (row.notes as string | null) ?? null,
-        source_path: (row.source_path as string | null) ?? null,
-        source_path_key: rawPathKey,
-        section_id: mappedSectionId,
-        date: (row.date as string | null) ?? null,
-        start_time: (row.start_time as string | null) ?? null,
-        end_time: (row.end_time as string | null) ?? null,
-        priority: (row.priority as string | undefined) ?? 'normal',
-        status: (row.status as string | undefined) ?? 'pending',
-        type: (row.type as string | undefined) ?? 'task',
-        kind: incomingKind,
-        created_at: String(row.created_at ?? ''),
-        create_key: createKey,
-        spawned_by: null,
-        deleted: incomingDeleted,
-      });
-    }
+    existingIdentities.set(`task:${fingerprint}`, targetId);
+
+    const syntheticRow: ExistingTaskRow = {
+      id: targetId,
+      title: String(row.title),
+      notes: (row.notes as string | null) ?? null,
+      source_path: (row.source_path as string | null) ?? null,
+      source_path_key: rawPathKey,
+      section_id: mappedSectionId,
+      date: (row.date as string | null) ?? null,
+      due_date: (row.due_date as string | null) ?? null,
+      start_time: (row.start_time as string | null) ?? null,
+      end_time: (row.end_time as string | null) ?? null,
+      duration_minutes: asOptionalInt(row.duration_minutes) ?? null,
+      priority: (row.priority as string | undefined) ?? 'normal',
+      status: (row.status as string | undefined) ?? 'pending',
+      type: (row.type as string | undefined) ?? 'task',
+      is_all_day: asOptionalFlag(row.is_all_day, 0) ?? 0,
+      day_period: (row.day_period as string | null) ?? null,
+      recurrence_rule: (row.recurrence_rule as string | null) ?? null,
+      recurrence_type: (row.recurrence_type as string | null) ?? null,
+      recurrence_interval: asOptionalPositiveInt(row.recurrence_interval) ?? null,
+      recurrence_days: (row.recurrence_days as string | null) ?? null,
+      recurrence_until: (row.recurrence_until as string | null) ?? null,
+      parent_task_id: resolvedRelations.parent.targetId,
+      created_at: String(row.created_at ?? ''),
+      updated_at: String(row.updated_at ?? ''),
+      completed_at: (row.completed_at as string | null) ?? null,
+      kind: incomingKind,
+      linked_note_id: resolvedRelations.linkedNote.targetId,
+      spawned_by: resolvedRelations.spawnedBy.targetId,
+      anchor_day: asOptionalInt(row.anchor_day) ?? null,
+      revision: asOptionalInt(row.revision) ?? 0,
+      change_token: (row.change_token as string | null) ?? null,
+      create_key: createKey,
+      deleted: incomingDeleted,
+      sort_order: asOptionalInt(row.sort_order) ?? 0,
+    };
+    if (createKey) existingTasksByCreateKey.set(createKey, syntheticRow);
+    if (pathKeyComposite) existingNotesByPath.set(pathKeyComposite, syntheticRow);
 
     plannedTaskInserts.push({
       sourceId,
@@ -996,11 +1343,12 @@ export async function onRequestPost(context: AppContext) {
       row,
       mappedSectionId,
       deleted: incomingDeleted,
+      fingerprint,
     });
     inserted.tasks += 1;
   }
 
-  // Pass 1 task inserts (without self-reference columns)
+  // Pass 1 task inserts (without self-reference columns) + provenance recording
   const selfRefCols = new Set(['parent_task_id', 'linked_note_id', 'spawned_by']);
   for (const item of plannedTaskInserts) {
     const stmt = buildRowInsert(
@@ -1012,6 +1360,13 @@ export async function onRequestPost(context: AppContext) {
       selfRefCols,
     );
     if (stmt) statements.push(stmt);
+    statements.push(
+      context.env.DB
+        .prepare(
+          `INSERT OR REPLACE INTO import_identities (entity_type, fingerprint, target_id) VALUES ('task', ?, ?)`,
+        )
+        .bind(item.fingerprint, item.targetId),
+    );
   }
 
   // Pass 2 resolve and validate all self-references safely through taskIdMap
@@ -1020,6 +1375,10 @@ export async function onRequestPost(context: AppContext) {
       const targetId = taskIdMap.get(refId)!;
       const kind = targetKindById.get(targetId);
       return kind ? { targetId, kind } : null;
+    }
+    if (validated.data.taskById.has(refId)) {
+      // Referenced task was part of this backup but failed identity resolution; never attach to unrelated local row.
+      return null;
     }
     const existing = existingTasksById.get(refId);
     if (existing) return { targetId: existing.id, kind: existing.kind };
@@ -1119,8 +1478,20 @@ export async function onRequestPost(context: AppContext) {
   for (const row of taskTags) {
     const rawTaskId = row.task_id as number;
     const rawTagId = row.tag_id as number;
-    const mappedTaskId = taskIdMap.get(rawTaskId) ?? (existingTasksById.has(rawTaskId) ? rawTaskId : null);
-    const mappedTagId = tagIdMap.get(rawTagId) ?? (existingTagsById.has(rawTagId) ? rawTagId : null);
+    const mappedTaskId = taskIdMap.has(rawTaskId)
+      ? taskIdMap.get(rawTaskId)!
+      : validated.data.taskById.has(rawTaskId)
+        ? null
+        : existingTasksById.has(rawTaskId)
+          ? rawTaskId
+          : null;
+    const mappedTagId = tagIdMap.has(rawTagId)
+      ? tagIdMap.get(rawTagId)!
+      : validated.data.tagIds.has(rawTagId)
+        ? null
+        : existingTagsById.has(rawTagId)
+          ? rawTagId
+          : null;
 
     if (!mappedTaskId || !mappedTagId) {
       blockingConflicts.push({

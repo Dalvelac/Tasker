@@ -343,6 +343,13 @@ export function classifyMigrationState(snapshot, migrationName) {
       if (present === 0) return 'pending'
       return 'partial'
     }
+    case '0008_import_identities.sql': {
+      const hasTable = tables.has('import_identities')
+      const hasIdx = indexes.has('idx_import_identities_target')
+      if (hasTable && hasIdx) return 'applied'
+      if (!hasTable && !hasIdx) return 'pending'
+      return 'partial'
+    }
     default:
       return 'pending'
   }

@@ -185,7 +185,11 @@ test('migration runner handles fresh DB, untracked schema.sql DB, legacy upgrade
   }
   legacyDb.exec("INSERT INTO tasks(id, title, section_id) VALUES (42, 'Legacy user task', 1)")
   const legacyRun = migrateDatabase(legacyDb, { quiet: true })
-  assert.deepEqual(legacyRun.applied, ['0006_planner_integrity.sql', '0007_workspace_customization.sql'])
+  assert.deepEqual(legacyRun.applied, [
+    '0006_planner_integrity.sql',
+    '0007_workspace_customization.sql',
+    '0008_import_identities.sql',
+  ])
   assert.equal(legacyDb.prepare('SELECT title FROM tasks WHERE id = 42').get()?.title, 'Legacy user task')
   assert.deepEqual(legacyDb.prepare('PRAGMA foreign_key_check').all(), [])
 
@@ -215,9 +219,9 @@ test('migration runner handles fresh DB, untracked schema.sql DB, legacy upgrade
     () => runMigrationPlan(failingRecordExecutor, { quiet: true }),
     /Simulated network drop/,
   )
-  // Retry with normal executor inspects schema, verifies 0007 applied, records it, does NOT rerun ALTER TABLE
+  // Retry with normal executor inspects schema, verifies 0007 applied, records it, does NOT rerun ALTER TABLE, then applies 0008
   const retryRun = runMigrationPlan(baseExecutor, { quiet: true })
-  assert.deepEqual(retryRun.applied, [])
+  assert.deepEqual(retryRun.applied, ['0008_import_identities.sql'])
   assert.ok(retryRun.backfilled.includes('0007_workspace_customization.sql'))
   assert.equal(interruptedDb.prepare('SELECT title FROM tasks').get()?.title, 'Survives interrupted upgrade')
 

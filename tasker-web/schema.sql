@@ -105,6 +105,14 @@ CREATE TABLE IF NOT EXISTS task_changes (
   child_id INTEGER,
   undo_attempt TEXT
 );
+CREATE TABLE IF NOT EXISTS import_identities (
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('section', 'task', 'tag')),
+  fingerprint TEXT NOT NULL,
+  target_id INTEGER NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (entity_type, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_import_identities_target ON import_identities(entity_type, target_id);
 
 INSERT OR IGNORE INTO sections (name, slug, color, icon, description) VALUES
   ('Universidad', 'universidad', '#60A5FA', 'graduation-cap', 'Clases, entregas y estudio.'),
@@ -124,4 +132,5 @@ INSERT OR IGNORE INTO schema_migrations (name) VALUES
   ('0004_obsidian_path_key.sql'),
   ('0005_repair_obsidian_path_keys.sql'),
   ('0006_planner_integrity.sql'),
-  ('0007_workspace_customization.sql');
+  ('0007_workspace_customization.sql'),
+  ('0008_import_identities.sql');
