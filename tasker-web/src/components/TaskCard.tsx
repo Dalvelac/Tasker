@@ -62,6 +62,7 @@ export function TaskCard({
   const [isEditing, setIsEditing] = useState(false)
   const [inlineTitle, setInlineTitle] = useState<string | null>(null)
   const inlineTitleRef = useRef<HTMLInputElement>(null)
+  const inlineStateRef = useRef<'idle' | 'saving' | 'cancelling'>('idle')
   const cardRef = useRef<HTMLElement>(null)
   const accent = task.section_color ?? '#9CA3AF'
   const isDone = task.status === 'done'
@@ -87,6 +88,8 @@ export function TaskCard({
       if (activeCard && Number(activeCard.dataset.taskId) === task.id && activeCard !== cardRef.current) {
         return
       }
+      inlineStateRef.current = 'idle'
+      setError('')
       setInlineTitle(task.title)
     }
     window.addEventListener('tasker:inline-edit-title', onInlineEdit)
@@ -101,16 +104,35 @@ export function TaskCard({
     }
   }, [isInlineEditing])
 
-  async function saveInlineTitle() {
-    if (inlineTitle === null) return
-    const trimmed = inlineTitle.trim()
+  function cancelInlineTitle() {
+    inlineStateRef.current = 'cancelling'
     setInlineTitle(null)
+    setError('')
+    cardRef.current?.focus()
+  }
+
+  async function saveInlineTitle() {
+    if (inlineStateRef.current !== 'idle' || inlineTitle === null) return
+    const trimmed = inlineTitle.trim()
     if (!trimmed || trimmed === task.title) {
-      cardRef.current?.focus()
+      cancelInlineTitle()
       return
     }
-    await perform(() => onUpdate(task.id, { title: trimmed, expectedRevision: task.revision }))
-    cardRef.current?.focus()
+    inlineStateRef.current = 'saving'
+    setBusy(true)
+    setError('')
+    try {
+      await onUpdate(task.id, { title: trimmed, expectedRevision: task.revision })
+      inlineStateRef.current = 'cancelling'
+      setInlineTitle(null)
+      cardRef.current?.focus()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not update task')
+      window.requestAnimationFrame(() => inlineTitleRef.current?.focus())
+    } finally {
+      setBusy(false)
+      inlineStateRef.current = 'idle'
+    }
   }
 
   async function perform(action: () => Promise<void>) {
@@ -246,18 +268,22 @@ export function TaskCard({
                   ref={inlineTitleRef}
                   className="field task-card__inline-title"
                   aria-label="Edit task title inline"
+                  readOnly={busy}
                   value={inlineTitle}
                   onChange={(e) => setInlineTitle(e.target.value)}
-                  onBlur={() => void saveInlineTitle()}
+                  onBlur={() => {
+                    if (inlineStateRef.current === 'idle') void saveInlineTitle()
+                  }}
                   onKeyDown={(e) => {
+                    if (e.nativeEvent.isComposing) return
                     if (e.key === 'Enter') {
                       e.preventDefault()
+                      e.stopPropagation()
                       void saveInlineTitle()
                     } else if (e.key === 'Escape') {
                       e.preventDefault()
                       e.stopPropagation()
-                      setInlineTitle(null)
-                      cardRef.current?.focus()
+                      cancelInlineTitle()
                     }
                   }}
                 />
@@ -265,7 +291,11 @@ export function TaskCard({
                 <h3
                   className="task-card__title"
                   onDoubleClick={() => {
-                    if (!readonly) setInlineTitle(task.title)
+                    if (!readonly) {
+                      inlineStateRef.current = 'idle'
+                      setError('')
+                      setInlineTitle(task.title)
+                    }
                   }}
                   title={readonly ? undefined : 'Double-click or press E to rename inline'}
                 >

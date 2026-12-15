@@ -34,7 +34,7 @@ export function SplitWorkspace({
 }: SplitWorkspaceProps) {
   if (!splitEnabled) {
     return (
-      <div className="workspace-single" data-pane="primary">
+      <div className="workspace-single" data-pane="primary" tabIndex={-1}>
         {primaryContent}
       </div>
     )
@@ -51,6 +51,7 @@ export function SplitWorkspace({
       <section
         className={`split-pane ${activePane === 'primary' ? 'is-active-pane' : ''}`}
         data-pane="primary"
+        tabIndex={-1}
         aria-label="Primary workspace pane"
         onFocus={() => onActivatePane('primary')}
         onMouseDown={() => onActivatePane('primary')}
@@ -100,6 +101,7 @@ export function SplitWorkspace({
       <section
         className={`split-pane ${activePane === 'secondary' ? 'is-active-pane' : ''}`}
         data-pane="secondary"
+        tabIndex={-1}
         aria-label="Secondary workspace pane"
         onFocus={() => onActivatePane('secondary')}
         onMouseDown={() => onActivatePane('secondary')}

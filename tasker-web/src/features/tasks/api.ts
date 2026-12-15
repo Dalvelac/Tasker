@@ -48,19 +48,32 @@ export type BulkTaskAction =
   | 'set_status'
   | 'duplicate'
 
+export type BulkTaskError = {
+  id: number
+  error: string
+  status?: number
+  retryable?: boolean
+}
+
 export type BulkTaskResult = {
   ok: boolean
   count: number
   ids: number[]
   createdIds: number[]
   undoTokens: string[]
-  errors: Array<{ id: number; error: string }>
+  errors: BulkTaskError[]
 }
 
 export function bulkTasks(
   ids: number[],
   action: BulkTaskAction,
-  options: { date?: string; section_id?: number | null; priority?: string; status?: string } = {},
+  options: {
+    date?: string
+    section_id?: number | null
+    priority?: string
+    status?: string
+    revisions?: Record<number, number>
+  } = {},
 ) {
   return apiRequest<BulkTaskResult>('/api/tasks/bulk', {
     method: 'POST',
@@ -89,13 +102,62 @@ export type TaskerBackup = {
   }
 }
 
+export type BackupTableCounts = {
+  sections: number
+  tasks: number
+  tags: number
+  task_tags: number
+}
+
+export type BackupPreviewCounts = {
+  sections: number
+  tasks: number
+  notes: number
+  tags: number
+  task_tags: number
+}
+
+export type BackupImportConflict = {
+  table: 'sections' | 'tasks' | 'tags' | 'task_tags'
+  sourceId: number | string
+  targetId?: number
+  reason: string
+  resolution: 'remapped' | 'skipped' | 'cleared_relation' | 'rejected'
+}
+
+export type BackupImportResult = {
+  ok: true
+  dryRun?: boolean
+  mode: 'merge' | 'replace'
+  counts: BackupTableCounts
+  inserted: BackupTableCounts
+  skipped: BackupTableCounts
+  remapped: {
+    sections: Record<string, number>
+    tasks: Record<string, number>
+    tags: Record<string, number>
+  }
+  conflicts: BackupImportConflict[]
+  incoming?: BackupPreviewCounts
+  current?: BackupPreviewCounts
+  isEmptyArchive?: boolean
+}
+
 export function exportAllData() {
   return apiRequest<TaskerBackup>('/api/data/export')
 }
 
-export function importAllData(backup: TaskerBackup, mode: 'merge' | 'replace' = 'merge') {
-  return apiRequest<{ ok: true; mode: string; counts: Record<string, number> }>('/api/data/import', {
+export function importAllData(
+  backup: unknown,
+  mode: 'merge' | 'replace' = 'merge',
+  options: { dryRun?: boolean } = {},
+) {
+  const payload =
+    backup && typeof backup === 'object' && !Array.isArray(backup)
+      ? { ...(backup as Record<string, unknown>), mode, ...(options.dryRun ? { dryRun: true } : {}) }
+      : { mode, ...(options.dryRun ? { dryRun: true } : {}) }
+  return apiRequest<BackupImportResult>('/api/data/import', {
     method: 'POST',
-    body: JSON.stringify({ ...backup, mode }),
+    body: JSON.stringify(payload),
   })
 }

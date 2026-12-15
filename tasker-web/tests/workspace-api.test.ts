@@ -532,3 +532,279 @@ test('bulk clear_date resets postponed tasks to pending and bulk duplicate conve
   assert.equal(duplicated.source_path, null)
   assert.equal(duplicated.sort_order, 42)
 })
+
+test('a malformed or incomplete replace archive is rejected and leaves existing rows untouched', async (t) => {
+  const { db, env } = makeEnv(t)
+  db.exec("INSERT INTO tasks(title) VALUES ('Keep me')")
+  const exportBefore = ((await (
+    await dataExport.onRequestGet({ env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: { tables: { sections: unknown[]; tasks: unknown[] } } }).data
+
+  // Missing required tables
+  const emptyTablesRes = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ format: 'tasker-backup-v1', mode: 'replace', tables: {} }),
+    }),
+  })
+  assert.equal(emptyTablesRes.status, 400)
+
+  // Dangling section reference in replace mode
+  const badRefRes = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        format: 'tasker-backup-v1',
+        mode: 'replace',
+        tables: {
+          sections: [],
+          tags: [],
+          task_tags: [],
+          tasks: [{ id: 1, title: 'Orphan', section_id: 999 }],
+        },
+      }),
+    }),
+  })
+  assert.equal(badRefRes.status, 400)
+
+  // linked_note_id pointing to a task instead of a note
+  const badNoteLinkRes = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        format: 'tasker-backup-v1',
+        mode: 'replace',
+        tables: {
+          sections: [],
+          tags: [],
+          task_tags: [],
+          tasks: [
+            { id: 1, title: 'Plain task', kind: 'task' },
+            { id: 2, title: 'Bad link', kind: 'task', linked_note_id: 1 },
+          ],
+        },
+      }),
+    }),
+  })
+  assert.equal(badNoteLinkRes.status, 400)
+
+  const exportAfter = ((await (
+    await dataExport.onRequestGet({ env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: { tables: { sections: unknown[]; tasks: unknown[] } } }).data
+  assert.equal(exportAfter.tables.tasks.length, exportBefore.tables.tasks.length)
+  assert.equal(exportAfter.tables.sections.length, exportBefore.tables.sections.length)
+
+  // Dry-run replace previews current and incoming counts without modifying data
+  const dryRunRes = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        format: 'tasker-backup-v1',
+        mode: 'replace',
+        dryRun: true,
+        tables: { sections: [], tasks: [], tags: [], task_tags: [] },
+      }),
+    }),
+  })
+  assert.equal(dryRunRes.status, 200)
+  const dryRunBody = ((await dryRunRes.json()) as {
+    data: { dryRun: boolean; isEmptyArchive: boolean; current: { tasks: number; sections: number } }
+  }).data
+  assert.equal(dryRunBody.dryRun, true)
+  assert.equal(dryRunBody.isEmptyArchive, true)
+  assert.equal(dryRunBody.current.tasks, 1)
+  assert.equal(dryRunBody.current.sections, 9)
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks').get()?.n, 1)
+})
+
+test('merging two exports remaps colliding numeric IDs safely and distinguishes inserted from skipped counts', async (t) => {
+  const source = makeEnv(t)
+  const dest = makeEnv(t)
+  source.db.exec(`
+    INSERT INTO sections(id, name, slug, color) VALUES (50, 'Research', 'research', '#38BDF8');
+    INSERT INTO tags(id, name, color) VALUES (1, 'deep-work', '#22C55E');
+    INSERT INTO tasks(id, title, kind, section_id) VALUES (1, 'Source note', 'note', 50);
+    INSERT INTO tasks(id, title, kind, section_id, linked_note_id) VALUES (2, 'Read note', 'task', 50, 1);
+    INSERT INTO task_tags(task_id, tag_id) VALUES (2, 1);
+  `)
+  dest.db.exec(`
+    INSERT INTO tags(id, name, color) VALUES (1, 'local-tag', '#F59E0B');
+    INSERT INTO tasks(id, title, kind) VALUES (1, 'Local errand', 'task');
+  `)
+
+  const sourceExport = ((await (
+    await dataExport.onRequestGet({ env: source.env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: Record<string, unknown> }).data
+
+  const mergeRes = await dataImport.onRequestPost({
+    env: dest.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...sourceExport, mode: 'merge' }),
+    }),
+  })
+  assert.equal(mergeRes.status, 200)
+  const mergeBody = ((await mergeRes.json()) as {
+    data: {
+      inserted: { sections: number; tasks: number; tags: number; task_tags: number }
+      skipped: { sections: number; tasks: number; tags: number; task_tags: number }
+      remapped: { tasks: Record<string, number>; tags: Record<string, number> }
+      conflicts: Array<{ resolution: string }>
+    }
+  }).data
+  assert.equal(mergeBody.inserted.sections, 1)
+  assert.equal(mergeBody.skipped.sections, 9)
+  assert.equal(mergeBody.inserted.tasks, 2)
+  assert.equal(mergeBody.inserted.tags, 1)
+  assert.equal(mergeBody.inserted.task_tags, 1)
+  assert.ok(mergeBody.remapped.tasks['1'] > 1)
+  assert.ok(mergeBody.remapped.tags['1'] > 1)
+
+  const linked = dest.db
+    .prepare("SELECT n.title, n.kind FROM tasks t JOIN tasks n ON t.linked_note_id = n.id WHERE t.title = 'Read note'")
+    .get() as { title: string; kind: string } | undefined
+  assert.deepEqual(linked ? { ...linked } : null, { title: 'Source note', kind: 'note' })
+
+  const localErrand = dest.db.prepare('SELECT title, kind FROM tasks WHERE id = 1').get() as { title: string; kind: string }
+  assert.deepEqual({ ...localErrand }, { title: 'Local errand', kind: 'task' })
+
+  const tagged = dest.db
+    .prepare("SELECT g.name FROM task_tags tt JOIN tasks t ON tt.task_id = t.id JOIN tags g ON tt.tag_id = g.id WHERE t.title = 'Read note'")
+    .get() as { name: string } | undefined
+  assert.equal(tagged?.name, 'deep-work')
+
+  // Re-importing the exact same DB export reports 0 inserted tasks and skips existing rows
+  const destExport = ((await (
+    await dataExport.onRequestGet({ env: dest.env, request: new Request('http://localhost/api/data/export') })
+  ).json()) as { data: Record<string, unknown> }).data
+  const reimportRes = await dataImport.onRequestPost({
+    env: dest.env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({ ...destExport, mode: 'merge' }),
+    }),
+  })
+  assert.equal(reimportRes.status, 200)
+  const reimportBody = ((await reimportRes.json()) as {
+    data: {
+      counts: { tasks: number }
+      inserted: { tasks: number; sections: number; tags: number; task_tags: number }
+      skipped: { tasks: number; sections: number; tags: number; task_tags: number }
+    }
+  }).data
+  assert.equal(reimportBody.counts.tasks, 0)
+  assert.equal(reimportBody.inserted.tasks, 0)
+  assert.equal(reimportBody.skipped.tasks, 3)
+  assert.equal(reimportBody.skipped.sections, 10)
+  assert.equal(reimportBody.skipped.tags, 2)
+  assert.equal(reimportBody.skipped.task_tags, 1)
+})
+
+test('merge mode rejects conflicting vault note paths with different content instead of silently discarding them', async (t) => {
+  const { db, env } = makeEnv(t)
+  db.exec(
+    "INSERT INTO tasks(id, title, notes, kind, section_id, source_path, source_path_key) VALUES (1, 'Plan', 'Local version', 'note', 1, 'Plan.md', 'plan.md')",
+  )
+  const res = await dataImport.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/data/import', {
+      method: 'POST',
+      body: JSON.stringify({
+        format: 'tasker-backup-v1',
+        mode: 'merge',
+        tables: {
+          sections: [],
+          tags: [],
+          task_tags: [],
+          tasks: [
+            {
+              id: 99,
+              title: 'Plan',
+              notes: 'Conflicting incoming version',
+              kind: 'note',
+              section_id: 1,
+              source_path: 'Plan.md',
+              source_path_key: 'plan.md',
+            },
+          ],
+        },
+      }),
+    }),
+  })
+  assert.equal(res.status, 409)
+  const body = (await res.json()) as { error: string; conflicts: Array<{ resolution: string }> }
+  assert.ok(body.conflicts.length >= 1)
+  assert.equal(db.prepare('SELECT notes FROM tasks WHERE id = 1').get()?.notes, 'Local version')
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM tasks').get()?.n, 1)
+})
+
+test('bulk operations enforce per-item revisions and return structured partial failure details', async (t) => {
+  const { env } = makeEnv(t)
+  const make = async (title: string) => {
+    const res = await tasksIndex.onRequestPost({
+      env,
+      request: new Request('http://localhost/api/tasks', {
+        method: 'POST',
+        body: JSON.stringify({ title }),
+      }),
+    })
+    return ((await res.json()) as { data: { id: number } }).data.id
+  }
+  const a = await make('Fresh item')
+  const b = await make('Stale item')
+  const c = await make('Deleted item')
+
+  // Mutate B so its revision advances to 1, and delete C
+  await tasksItem.onRequestPatch({
+    env,
+    params: { id: String(b) },
+    request: new Request(`http://localhost/api/tasks/${b}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ title: 'Edited elsewhere' }),
+    }),
+  })
+  await tasksItem.onRequestDelete({
+    env,
+    params: { id: String(c) },
+    request: new Request(`http://localhost/api/tasks/${c}`, { method: 'DELETE' }),
+  })
+
+  // Send bulk priority change with stale revision 0 for all three items
+  const res = await tasksBulk.onRequestPost({
+    env,
+    request: new Request('http://localhost/api/tasks/bulk', {
+      method: 'POST',
+      body: JSON.stringify({
+        ids: [a, b, c],
+        action: 'set_priority',
+        priority: 'urgent',
+        revisions: { [a]: 0, [b]: 0, [c]: 0 },
+      }),
+    }),
+  })
+  assert.equal(res.status, 200)
+  const body = ((await res.json()) as {
+    data: {
+      ok: boolean
+      count: number
+      ids: number[]
+      undoTokens: string[]
+      errors: Array<{ id: number; status: number; retryable: boolean; error: string }>
+    }
+  }).data
+  assert.equal(body.ok, false)
+  assert.equal(body.count, 1)
+  assert.deepEqual(body.ids, [a])
+  assert.equal(body.undoTokens.length, 1)
+  assert.equal(body.errors.length, 2)
+  const bErr = body.errors.find((e) => e.id === b)
+  const cErr = body.errors.find((e) => e.id === c)
+  assert.equal(bErr?.status, 409)
+  assert.equal(bErr?.retryable, true)
+  assert.equal(cErr?.status, 404)
+  assert.equal(cErr?.retryable, false)
+})

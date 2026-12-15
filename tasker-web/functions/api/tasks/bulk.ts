@@ -16,11 +16,19 @@ type BulkAction =
 
 type BulkRequest = {
   ids?: unknown;
+  revisions?: unknown;
   action?: unknown;
   date?: unknown;
   section_id?: unknown;
   priority?: unknown;
   status?: unknown;
+};
+
+type BulkItemError = {
+  id: number;
+  error: string;
+  status: number;
+  retryable: boolean;
 };
 
 const allowedActions = new Set<BulkAction>([
@@ -46,6 +54,21 @@ export async function onRequestPost(context: AppContext) {
   const ids = [...new Set(body.ids.map((id) => Number(id)).filter((id) => Number.isInteger(id) && id > 0))];
   if (ids.length === 0) {
     return error('No valid task IDs provided');
+  }
+
+  const revisionsMap = new Map<number, number>();
+  if (body.revisions !== undefined) {
+    if (!body.revisions || typeof body.revisions !== 'object' || Array.isArray(body.revisions)) {
+      return error('revisions must be an object mapping task IDs to revision numbers');
+    }
+    for (const [key, val] of Object.entries(body.revisions as Record<string, unknown>)) {
+      const taskId = Number(key);
+      if (!Number.isInteger(taskId) || taskId <= 0) continue;
+      if (typeof val !== 'number' || !Number.isInteger(val) || val < 0) {
+        return error(`Invalid expected revision for task ${taskId}`);
+      }
+      revisionsMap.set(taskId, val);
+    }
   }
 
   const action = typeof body.action === 'string' ? (body.action as BulkAction) : null;
@@ -81,16 +104,24 @@ export async function onRequestPost(context: AppContext) {
   const undoTokens: string[] = [];
   const createdIds: number[] = [];
   const affectedIds: number[] = [];
-  const errors: Array<{ id: number; error: string }> = [];
+  const errors: BulkItemError[] = [];
 
-  const changeHeaders = new Headers(context.request.headers);
-  changeHeaders.delete('If-Match');
-  const changeContext: AppContext = {
-    ...context,
-    request: new Request(context.request.url, {
-      method: context.request.method,
-      headers: changeHeaders,
-    }),
+  const baseHeaders = new Headers(context.request.headers);
+  baseHeaders.delete('If-Match');
+
+  const itemContextFor = (id: number): AppContext => {
+    const headers = new Headers(baseHeaders);
+    const expectedRev = revisionsMap.get(id);
+    if (expectedRev !== undefined) {
+      headers.set('If-Match', String(expectedRev));
+    }
+    return {
+      ...context,
+      request: new Request(context.request.url, {
+        method: context.request.method,
+        headers,
+      }),
+    };
   };
 
   for (const id of ids) {
@@ -98,7 +129,17 @@ export async function onRequestPost(context: AppContext) {
     if (action === 'duplicate') {
       const existing = await readTask(context.env.DB, id);
       if (!existing) {
-        errors.push({ id, error: 'Task not found' });
+        errors.push({ id, error: 'Task not found', status: 404, retryable: false });
+        continue;
+      }
+      const expectedRev = revisionsMap.get(id);
+      if (expectedRev !== undefined && existing.revision !== expectedRev) {
+        errors.push({
+          id,
+          error: 'This item changed. Reopen it to review the latest version.',
+          status: 409,
+          retryable: true,
+        });
         continue;
       }
       const cleanReq = new Request(context.request.url, {
@@ -135,11 +176,11 @@ export async function onRequestPost(context: AppContext) {
         },
       );
     } else if (action === 'delete') {
-      response = await changeTask(changeContext, id, {}, 'delete');
+      response = await changeTask(itemContextFor(id), id, {}, 'delete');
     } else if (action === 'clear_date') {
       const existing = await readTask(context.env.DB, id);
       if (!existing) {
-        errors.push({ id, error: 'Task not found' });
+        errors.push({ id, error: 'Task not found', status: 404, retryable: false });
         continue;
       }
       const nextPatch = {
@@ -147,9 +188,9 @@ export async function onRequestPost(context: AppContext) {
         ...(existing.type === 'time_block' ? { type: 'task' } : {}),
         ...(existing.status === 'postponed' ? { status: 'pending' } : {}),
       };
-      response = await changeTask(changeContext, id, nextPatch, 'patch');
+      response = await changeTask(itemContextFor(id), id, nextPatch, 'patch');
     } else {
-      response = await changeTask(changeContext, id, patch, 'patch');
+      response = await changeTask(itemContextFor(id), id, patch, 'patch');
     }
 
     const payload = (await response.json()) as { data?: { id?: number; undoToken?: string }; error?: string };
@@ -158,12 +199,20 @@ export async function onRequestPost(context: AppContext) {
       if (payload.data?.undoToken) undoTokens.push(payload.data.undoToken);
       if (payload.data?.id) createdIds.push(payload.data.id);
     } else {
-      errors.push({ id, error: payload.error ?? 'Failed to update task' });
+      errors.push({
+        id,
+        error: payload.error ?? 'Failed to update task',
+        status: response.status,
+        retryable: response.status !== 404,
+      });
     }
   }
 
   if (affectedIds.length === 0 && errors.length > 0) {
-    return error(errors[0].error, errors[0].error === 'Task not found' ? 404 : 400);
+    const allNotFound = errors.every((item) => item.status === 404);
+    const hasConflict = errors.some((item) => item.status === 409);
+    const status = allNotFound ? 404 : hasConflict ? 409 : 400;
+    return Response.json({ error: errors[0].error, errors }, { status });
   }
 
   return json({

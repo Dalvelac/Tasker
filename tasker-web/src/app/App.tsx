@@ -26,6 +26,7 @@ import {
 } from '../features/config/store'
 import type { KeybindingProfile, SmartWorkspace, TaskerConfig } from '../features/config/types'
 import {
+  focusPane,
   getActivePaneRoot,
   getFocusedTaskId,
   getVisibleTaskCards,
@@ -159,7 +160,7 @@ export default function App() {
   const lastDay = useRef(today)
   const closed = () => setOverlay(null)
   const openPalette = () => {
-    setPaletteTargetId(getFocusedTaskId(hovered.current))
+    setPaletteTargetId(getFocusedTaskId(hovered.current, activePane))
     setOverlay('palette')
   }
 
@@ -346,12 +347,39 @@ export default function App() {
     const ids = explicitIds ?? [...selectedIds]
     if (!ids.length || bulkBusy) return
     setBulkBusy(true)
+    const revisions: Record<number, number> = {}
+    for (const id of ids) {
+      const found = find(id)
+      if (found) revisions[id] = found.revision
+    }
     try {
+      let partialMessage: string | null = null
       await run(async () => {
-        const res = await bulkTasks(ids, action, options)
-        rememberTokens(res.undoTokens, `${action} ${res.count} task${res.count === 1 ? '' : 's'}`)
-        if (!explicitIds) setSelectedIds(new Set())
+        const res = await bulkTasks(ids, action, { ...options, revisions })
+        if (res.undoTokens.length > 0) {
+          rememberTokens(res.undoTokens, `${action} ${res.count} task${res.count === 1 ? '' : 's'}`)
+        }
+        if (res.errors.length > 0) {
+          const details = res.errors
+            .slice(0, 3)
+            .map((item) => {
+              const title = find(item.id)?.title
+              return `${title ? `"${title}"` : `#${item.id}`} (${item.error})`
+            })
+            .join('; ')
+          const more = res.errors.length > 3 ? ` (+${res.errors.length - 3} more)` : ''
+          partialMessage = `Updated ${res.count} task${res.count === 1 ? '' : 's'}; ${res.errors.length} failed: ${details}${more}.`
+          if (!explicitIds) {
+            const retryableIds = res.errors
+              .filter((item) => item.retryable !== false && item.status !== 404)
+              .map((item) => item.id)
+            setSelectedIds(new Set(retryableIds))
+          }
+        } else if (!explicitIds) {
+          setSelectedIds(new Set())
+        }
       }, refreshPlanner)
+      if (partialMessage) setError(partialMessage)
     } finally {
       setBulkBusy(false)
     }
@@ -408,7 +436,7 @@ export default function App() {
   }
 
   function getActiveTargetTask(): Task | null {
-    const id = getFocusedTaskId(hovered.current)
+    const id = getFocusedTaskId(hovered.current, activePane)
     return id ? (find(id) ?? null) : null
   }
 
@@ -589,7 +617,10 @@ export default function App() {
           ...prev,
           workspace: { ...prev.workspace, splitEnabled: nextSplit },
         }))
-        if (!nextSplit) setActivePane('primary')
+        if (!nextSplit) {
+          setActivePane('primary')
+          window.setTimeout(() => focusPane('primary'), 0)
+        }
         return
       }
       case 'pane.toggleOrientation':
@@ -604,9 +635,15 @@ export default function App() {
         return
       case 'pane.focusPrev':
         setActivePane('primary')
+        if (fromPalette) window.setTimeout(() => focusPane('primary'), 0)
+        else focusPane('primary')
         return
       case 'pane.focusNext':
-        if (config.workspace.splitEnabled) setActivePane('secondary')
+        if (config.workspace.splitEnabled) {
+          setActivePane('secondary')
+          if (fromPalette) window.setTimeout(() => focusPane('secondary'), 0)
+          else focusPane('secondary')
+        }
         return
       case 'pane.resizeGrow':
         updateConfig((prev) => ({

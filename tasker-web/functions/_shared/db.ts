@@ -8,7 +8,7 @@ type D1Result<T> = {
   };
 };
 
-type D1PreparedStatement = {
+export type D1PreparedStatement = {
   bind(...values: D1Value[]): D1PreparedStatement;
   all<T = unknown>(): Promise<D1Result<T>>;
   first<T = unknown>(): Promise<T | null>;

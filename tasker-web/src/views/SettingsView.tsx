@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { navigationItems, type ViewId } from '../app/navigation'
+import { Dialog } from '../components/Dialog'
 import { NavIcon } from '../components/NavIcon'
 import { allDashboardWidgets, createDefaultConfig, validateConfig } from '../features/config/store'
 import type {
@@ -14,7 +15,7 @@ import {
   importAllData,
   listTrashTasks,
   restoreTask,
-  type TaskerBackup,
+  type BackupImportResult,
 } from '../features/tasks/api'
 import type { Task } from '../features/tasks/types'
 
@@ -51,6 +52,14 @@ export function SettingsView({
   const [dataNotice, setDataNotice] = useState('')
   const [dataError, setDataError] = useState('')
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge')
+  const [pendingReplace, setPendingReplace] = useState<{
+    fileName: string
+    payload: unknown
+    preview: BackupImportResult
+  } | null>(null)
+  const [confirmEmptyReplace, setConfirmEmptyReplace] = useState(false)
+  const [recoveryDownloaded, setRecoveryDownloaded] = useState(false)
+  const [importBusy, setImportBusy] = useState(false)
 
   const refreshTrash = useCallback(async () => {
     setTrashLoading(true)
@@ -119,7 +128,7 @@ export function SettingsView({
     }
   }
 
-  async function handleExportBackup() {
+  async function handleExportBackup(filenamePrefix = 'tasker-backup') {
     setDataError('')
     setDataNotice('')
     try {
@@ -128,37 +137,87 @@ export function SettingsView({
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `tasker-backup-${new Date().toISOString().slice(0, 10)}.json`
+      a.download = `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.json`
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       setDataNotice(
         `Exported ${backup.tables.sections.length} sections and ${backup.tables.tasks.length} tasks/notes.`,
       )
+      return true
     } catch (cause) {
       setDataError(cause instanceof Error ? cause.message : 'Export failed')
+      return false
     }
   }
 
+  function formatImportSummary(result: BackupImportResult) {
+    if (result.mode === 'replace') {
+      return `Replaced workspace from backup: ${result.inserted.sections} sections, ${result.inserted.tasks} tasks/notes, ${result.inserted.tags} tags.`
+    }
+    const remappedTotal =
+      Object.keys(result.remapped.sections).length +
+      Object.keys(result.remapped.tasks).length +
+      Object.keys(result.remapped.tags).length
+    const parts = [
+      `Merged backup: inserted ${result.inserted.sections} sections, ${result.inserted.tasks} tasks/notes, ${result.inserted.tags} tags`,
+      `skipped ${result.skipped.sections} sections, ${result.skipped.tasks} tasks/notes, ${result.skipped.tags} tags`,
+    ]
+    if (remappedTotal > 0) parts.push(`${remappedTotal} ID collision(s) safely remapped`)
+    if (result.conflicts.length > 0) parts.push(`${result.conflicts.length} conflict notice(s)`)
+    return parts.join('; ') + '.'
+  }
+
   async function handleImportBackup(file: File | null) {
-    if (!file) return
+    if (!file || importBusy) return
     setDataError('')
     setDataNotice('')
-    if (
-      importMode === 'replace' &&
-      !window.confirm('Replace mode will overwrite all existing local sections, tasks and notes. Continue?')
-    ) {
-      return
-    }
+    setImportBusy(true)
     try {
-      const parsed = JSON.parse(await file.text()) as TaskerBackup
-      const result = await importAllData(parsed, importMode)
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(await file.text())
+      } catch {
+        throw new Error('Could not parse backup file: invalid JSON syntax.')
+      }
+
+      // Always validate structure, required tables, unique keys and relationships before writing or confirming.
+      const preview = await importAllData(parsed, importMode, { dryRun: true })
+
+      if (importMode === 'replace') {
+        setConfirmEmptyReplace(false)
+        setRecoveryDownloaded(false)
+        setPendingReplace({ fileName: file.name, payload: parsed, preview })
+        return
+      }
+
+      const result = await importAllData(parsed, 'merge')
       await onDataChanged()
       await refreshTrash()
-      setDataNotice(
-        `Imported backup (${result.mode} mode): ${result.counts.sections} sections, ${result.counts.tasks} tasks/notes.`,
-      )
+      setDataNotice(formatImportSummary(result))
     } catch (cause) {
       setDataError(cause instanceof Error ? cause.message : 'Restore failed')
+    } finally {
+      setImportBusy(false)
+    }
+  }
+
+  async function confirmReplaceBackup() {
+    if (!pendingReplace || importBusy) return
+    if (pendingReplace.preview.isEmptyArchive && !confirmEmptyReplace) return
+    setImportBusy(true)
+    setDataError('')
+    setDataNotice('')
+    try {
+      const result = await importAllData(pendingReplace.payload, 'replace')
+      setPendingReplace(null)
+      await onDataChanged()
+      await refreshTrash()
+      setDataNotice(formatImportSummary(result))
+    } catch (cause) {
+      setDataError(cause instanceof Error ? cause.message : 'Replace restore failed')
+      setPendingReplace(null)
+    } finally {
+      setImportBusy(false)
     }
   }
 
@@ -572,6 +631,76 @@ export function SettingsView({
             )}
           </div>
         </div>
+      )}
+      {pendingReplace && (
+        <Dialog label="Confirm backup replacement" onClose={() => !importBusy && setPendingReplace(null)}>
+          <div className="form-grid">
+            <h2>Confirm workspace replacement</h2>
+            <p className="view-description">
+              Archive <strong>{pendingReplace.fileName}</strong> passed validation. Replacing overwrites your current
+              database and clears undo history.
+            </p>
+            {pendingReplace.preview.current && (
+              <div className="card card--pad">
+                <strong>Current workspace (will be replaced)</strong>
+                <p className="view-description">
+                  {pendingReplace.preview.current.sections} sections · {pendingReplace.preview.current.tasks} tasks ·{' '}
+                  {pendingReplace.preview.current.notes} notes · {pendingReplace.preview.current.tags} tags
+                </p>
+              </div>
+            )}
+            {pendingReplace.preview.incoming && (
+              <div className="card card--pad">
+                <strong>Incoming backup snapshot</strong>
+                <p className="view-description">
+                  {pendingReplace.preview.incoming.sections} sections · {pendingReplace.preview.incoming.tasks} tasks ·{' '}
+                  {pendingReplace.preview.incoming.notes} notes · {pendingReplace.preview.incoming.tags} tags
+                </p>
+              </div>
+            )}
+            {pendingReplace.preview.isEmptyArchive && (
+              <label className="settings-check">
+                <input
+                  type="checkbox"
+                  checked={confirmEmptyReplace}
+                  onChange={(e) => setConfirmEmptyReplace(e.target.checked)}
+                />
+                <span>I confirm replacing my workspace with a genuinely empty snapshot (0 records).</span>
+              </label>
+            )}
+            <div className="inline-actions">
+              <button
+                type="button"
+                className="button"
+                disabled={importBusy}
+                onClick={async () => {
+                  if (await handleExportBackup('tasker-recovery-backup')) {
+                    setRecoveryDownloaded(true)
+                  }
+                }}
+              >
+                {recoveryDownloaded ? 'Recovery backup downloaded' : 'Download recovery backup'}
+              </button>
+              <button
+                type="button"
+                className="button button--danger"
+                disabled={importBusy || (Boolean(pendingReplace.preview.isEmptyArchive) && !confirmEmptyReplace)}
+                onClick={() => void confirmReplaceBackup()}
+              >
+                {importBusy ? 'Replacing…' : 'Confirm replace'}
+              </button>
+              <button
+                type="button"
+                className="button"
+                disabled={importBusy}
+                data-initial-focus
+                onClick={() => setPendingReplace(null)}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Dialog>
       )}
     </section>
   )
