@@ -1,7 +1,9 @@
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { defaultPersistDir, findLocalD1Sqlite, parseFlagValue, rootDir } from './lib.mjs'
+
+const requiredBackupTables = ['sections', 'tasks', 'tags', 'task_tags']
 
 function timestamp() {
   const d = new Date()
@@ -9,47 +11,106 @@ function timestamp() {
   return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`
 }
 
-export function backupLocal({ persistDir = defaultPersistDir, outDir = join(rootDir, 'backups'), label = '' } = {}) {
-  const sqlitePath = findLocalD1Sqlite(persistDir)
+function uniqueOutputPair(outDir, baseName) {
+  let candidate = baseName
+  let attempt = 1
+  while (existsSync(join(outDir, `${candidate}.sqlite`)) || existsSync(join(outDir, `${candidate}.json`))) {
+    attempt += 1
+    candidate = `${baseName}-${attempt}`
+  }
+  return {
+    sqliteOut: join(outDir, `${candidate}.sqlite`),
+    jsonOut: join(outDir, `${candidate}.json`),
+  }
+}
+
+export function verifySqliteSnapshot(db) {
+  const integrityRows = db.prepare('PRAGMA integrity_check;').all()
+  const integrityOk =
+    integrityRows.length === 1 && String(integrityRows[0]?.integrity_check ?? '').toLowerCase() === 'ok'
+  if (!integrityOk) {
+    throw new Error(`SQLite integrity check failed: ${JSON.stringify(integrityRows.slice(0, 5))}`)
+  }
+
+  const fkIssues = db.prepare('PRAGMA foreign_key_check;').all()
+  if (fkIssues.length > 0) {
+    throw new Error(`SQLite foreign key integrity check failed: ${JSON.stringify(fkIssues.slice(0, 5))}`)
+  }
+
+  const tables = new Set(
+    db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table';")
+      .all()
+      .map((row) => String(row.name)),
+  )
+  const missing = requiredBackupTables.filter((table) => !tables.has(table))
+  if (missing.length > 0) {
+    throw new Error(`Database snapshot is missing required table(s): ${missing.join(', ')}`)
+  }
+  return tables
+}
+
+export function backupLocal({
+  persistDir = defaultPersistDir,
+  outDir = join(rootDir, 'backups'),
+  label = '',
+  sqliteFile = null,
+} = {}) {
+  const sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
   if (!sqlitePath) {
     throw new Error(`No local D1 database found under ${persistDir}. Run \`npm run setup\` first.`)
   }
   mkdirSync(outDir, { recursive: true })
   const suffix = label ? `-${label}` : ''
   const baseName = `tasker-backup-${timestamp()}${suffix}`
-  const sqliteOut = join(outDir, `${baseName}.sqlite`)
-  const jsonOut = join(outDir, `${baseName}.json`)
+  const { sqliteOut, jsonOut } = uniqueOutputPair(outDir, baseName)
+  const tmpToken = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
+  const sqliteTmp = join(outDir, `.${baseName}.${tmpToken}.sqlite.tmp`)
+  const jsonTmp = join(outDir, `.${baseName}.${tmpToken}.json.tmp`)
 
-  const checkpointDb = new DatabaseSync(sqlitePath)
   try {
-    checkpointDb.exec('PRAGMA wal_checkpoint(TRUNCATE);')
-  } finally {
-    checkpointDb.close()
-  }
+    // Use SQLite VACUUM INTO to create a consistent, self-contained snapshot
+    // that includes all committed WAL changes even while readers hold older snapshots.
+    const sourceDb = new DatabaseSync(sqlitePath, { readOnly: true })
+    try {
+      sourceDb.exec('PRAGMA busy_timeout = 5000;')
+      sourceDb.prepare('VACUUM INTO ?').run(sqliteTmp)
+    } finally {
+      sourceDb.close()
+    }
 
-  copyFileSync(sqlitePath, sqliteOut)
+    // Verify integrity, foreign keys, and generate JSON strictly from the same snapshot.
+    const snapshotDb = new DatabaseSync(sqliteTmp, { readOnly: true })
+    let payload
+    try {
+      const tables = verifySqliteSnapshot(snapshotDb)
+      const sections = snapshotDb.prepare('SELECT * FROM sections ORDER BY id ASC').all()
+      const tasks = snapshotDb.prepare('SELECT * FROM tasks ORDER BY id ASC').all()
+      const tags = snapshotDb.prepare('SELECT * FROM tags ORDER BY id ASC').all()
+      const taskTags = snapshotDb.prepare('SELECT * FROM task_tags ORDER BY task_id ASC, tag_id ASC').all()
+      const schemaMigrations = tables.has('schema_migrations')
+        ? snapshotDb.prepare('SELECT * FROM schema_migrations ORDER BY name ASC').all()
+        : []
 
-  const db = new DatabaseSync(sqlitePath, { readOnly: true })
-  try {
-    const safeAll = (table) => {
-      try {
-        return db.prepare(`SELECT * FROM ${table}`).all()
-      } catch {
-        return []
+      payload = {
+        format: 'tasker-backup-v1',
+        exportedAt: new Date().toISOString(),
+        tables: {
+          sections,
+          tasks,
+          tags,
+          task_tags: taskTags,
+          schema_migrations: schemaMigrations,
+        },
       }
+    } finally {
+      snapshotDb.close()
     }
-    const payload = {
-      format: 'tasker-backup-v1',
-      exportedAt: new Date().toISOString(),
-      tables: {
-        sections: safeAll('sections'),
-        tasks: safeAll('tasks'),
-        tags: safeAll('tags'),
-        task_tags: safeAll('task_tags'),
-        schema_migrations: safeAll('schema_migrations'),
-      },
-    }
-    writeFileSync(jsonOut, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+
+    writeFileSync(jsonTmp, JSON.stringify(payload, null, 2) + '\n', 'utf8')
+    renameSync(sqliteTmp, sqliteOut)
+    renameSync(jsonTmp, jsonOut)
+
     return {
       sqliteOut,
       jsonOut,
@@ -57,10 +118,13 @@ export function backupLocal({ persistDir = defaultPersistDir, outDir = join(root
         sections: payload.tables.sections.length,
         tasks: payload.tables.tasks.length,
         tags: payload.tables.tags.length,
+        task_tags: payload.tables.task_tags.length,
       },
     }
-  } finally {
-    db.close()
+  } catch (cause) {
+    rmSync(sqliteTmp, { force: true })
+    rmSync(jsonTmp, { force: true })
+    throw cause
   }
 }
 
@@ -68,15 +132,19 @@ if (resolve(process.argv[1] ?? '') === resolve(new URL(import.meta.url).pathname
   const argv = process.argv.slice(2)
   const customPersist = parseFlagValue(argv, '--persist-to')
   const customOut = parseFlagValue(argv, '--out')
+  const customDb = parseFlagValue(argv, '--db')
   try {
     const result = backupLocal({
       persistDir: customPersist ? resolve(customPersist) : defaultPersistDir,
       outDir: customOut ? resolve(customOut) : join(rootDir, 'backups'),
+      sqliteFile: customDb,
     })
     console.log('Backup created successfully:')
     console.log(`  SQLite snapshot: ${result.sqliteOut}`)
     console.log(`  Portable JSON:   ${result.jsonOut}`)
-    console.log(`  Records:         ${result.counts.sections} sections, ${result.counts.tasks} tasks/notes, ${result.counts.tags} tags`)
+    console.log(
+      `  Records:         ${result.counts.sections} sections, ${result.counts.tasks} tasks/notes, ${result.counts.tags} tags`,
+    )
   } catch (cause) {
     console.error('Backup failed:', cause instanceof Error ? cause.message : cause)
     process.exit(1)

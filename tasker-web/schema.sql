@@ -116,3 +116,12 @@ INSERT OR IGNORE INTO sections (name, slug, color, icon, description) VALUES
   ('Erasmus', 'erasmus', '#FB7185', 'plane', 'Tramites y preparacion Erasmus.'),
   ('Salud', 'salud', '#34D399', 'heart-pulse', 'Salud, citas y bienestar.'),
   ('Finanzas', 'finanzas', '#FACC15', 'wallet', 'Gastos, pagos y finanzas.');
+
+INSERT OR IGNORE INTO schema_migrations (name) VALUES
+  ('0001_core_planner.sql'),
+  ('0002_plan_my_day.sql'),
+  ('0003_obsidian_source_path.sql'),
+  ('0004_obsidian_path_key.sql'),
+  ('0005_repair_obsidian_path_keys.sql'),
+  ('0006_planner_integrity.sql'),
+  ('0007_workspace_customization.sql');

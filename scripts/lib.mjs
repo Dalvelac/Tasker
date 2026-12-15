@@ -78,17 +78,35 @@ export function runWrangler(args, { persistDir = defaultPersistDir, stdio = 'pip
   })
 }
 
-export function findLocalD1Sqlite(persistDir = defaultPersistDir) {
+export function listLocalD1Sqlites(persistDir = defaultPersistDir) {
   const d1Dir = join(persistDir, 'v3/d1/miniflare-D1DatabaseObject')
-  if (!existsSync(d1Dir)) return null
-  const candidates = readdirSync(d1Dir)
-    .filter((name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite')
+  if (!existsSync(d1Dir)) return []
+  return readdirSync(d1Dir)
+    .filter((name) => name.endsWith('.sqlite') && name !== 'metadata.sqlite' && !name.includes('.tmp-'))
     .map((name) => {
       const fullPath = join(d1Dir, name)
-      return { fullPath, mtimeMs: statSync(fullPath).mtimeMs }
+      return { name, fullPath, mtimeMs: statSync(fullPath).mtimeMs }
     })
-    .sort((a, b) => b.mtimeMs - a.mtimeMs)
-  return candidates[0]?.fullPath ?? null
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+export function findLocalD1Sqlite(persistDir = defaultPersistDir, { sqliteFile = null } = {}) {
+  if (sqliteFile) {
+    const resolved = resolve(sqliteFile)
+    if (!existsSync(resolved)) {
+      throw new Error(`Specified SQLite database file does not exist: ${resolved}`)
+    }
+    return resolved
+  }
+  const candidates = listLocalD1Sqlites(persistDir)
+  if (candidates.length === 0) return null
+  if (candidates.length > 1) {
+    const listing = candidates.map((entry) => `  - ${entry.fullPath}`).join('\n')
+    throw new Error(
+      `Multiple local D1 SQLite files found under ${persistDir}:\n${listing}\nPass --db <path-to-sqlite> to choose the target database explicitly.`,
+    )
+  }
+  return candidates[0].fullPath
 }
 
 export function parseFlagValue(argv, flag) {

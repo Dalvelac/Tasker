@@ -9,74 +9,373 @@ import {
   webDir,
 } from './lib.mjs'
 
-const migrationsDir = join(webDir, 'migrations')
-const schemaFile = join(webDir, 'schema.sql')
+export const migrationsDir = join(webDir, 'migrations')
+export const schemaFile = join(webDir, 'schema.sql')
 
-function listMigrationFiles() {
-  if (!existsSync(migrationsDir)) return []
-  return readdirSync(migrationsDir)
+export function listMigrationFiles(dir = migrationsDir) {
+  if (!existsSync(dir)) return []
+  return readdirSync(dir)
     .filter((name) => /^\d+_.*\.sql$/.test(name))
     .sort()
 }
 
-function tableColumns(db, table) {
-  try {
-    return new Set(db.prepare(`PRAGMA table_info(${table})`).all().map((row) => String(row.name)))
-  } catch {
-    return new Set()
+function sqlString(value) {
+  return `'${String(value).replace(/'/g, "''")}'`
+}
+
+function countPresent(set, required) {
+  let present = 0
+  for (const item of required) {
+    if (set.has(item)) present += 1
   }
+  return present
 }
 
-function tableExists(db, table) {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?")
-    .get(table)
-  return Boolean(row)
-}
+/**
+ * Classify an unrecorded migration purely from inspected SQLite schema metadata.
+ * Returns:
+ * - 'applied': every expected schema artifact of this migration is verified present.
+ * - 'pending': none of the migration's new schema artifacts are present yet.
+ * - 'partial': only a subset (or leftover temp tables) exist — indicates an interrupted/half-applied state.
+ */
+export function classifyMigrationState(snapshot, migrationName) {
+  const { tables, indexes, columns } = snapshot
+  const taskCols = columns.tasks ?? new Set()
+  const sectionCols = columns.sections ?? new Set()
 
-function indexExists(db, index) {
-  const row = db
-    .prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?")
-    .get(index)
-  return Boolean(row)
-}
-
-function detectLegacyApplied(db, migrationName) {
-  const taskCols = tableColumns(db, 'tasks')
-  const sectionCols = tableColumns(db, 'sections')
   switch (migrationName) {
-    case '0001_core_planner.sql':
-      return taskCols.has('section_id') && taskCols.has('recurrence_type')
-    case '0002_plan_my_day.sql':
-      return taskCols.has('day_period')
-    case '0003_obsidian_source_path.sql':
-      return taskCols.has('source_path')
-    case '0004_obsidian_path_key.sql':
-      return taskCols.has('source_path_key')
-    case '0005_repair_obsidian_path_keys.sql':
-      return indexExists(db, 'idx_tasks_section_source_path_key')
-    case '0006_planner_integrity.sql':
-      return taskCols.has('kind') && taskCols.has('revision') && tableExists(db, 'task_changes')
-    case '0007_workspace_customization.sql':
-      return sectionCols.has('sort_order') && sectionCols.has('pinned') && sectionCols.has('hidden') && sectionCols.has('archived')
+    case '0001_core_planner.sql': {
+      const addedTaskCols = [
+        'section_id',
+        'date',
+        'start_time',
+        'end_time',
+        'duration_minutes',
+        'type',
+        'is_all_day',
+        'recurrence_rule',
+        'recurrence_type',
+        'recurrence_interval',
+        'recurrence_days',
+        'recurrence_until',
+        'parent_task_id',
+        'completed_at',
+      ]
+      const requiredTables = ['sections', 'tasks', 'tags', 'task_tags']
+      const presentCols = countPresent(taskCols, addedTaskCols)
+      const allTables = countPresent(tables, requiredTables) === requiredTables.length
+      if (allTables && presentCols === addedTaskCols.length) return 'applied'
+      if (presentCols === 0) return 'pending'
+      return 'partial'
+    }
+    case '0002_plan_my_day.sql': {
+      const hasCol = taskCols.has('day_period')
+      const hasIdx = indexes.has('idx_tasks_day_period')
+      if (hasCol && hasIdx) return 'applied'
+      if (!hasCol && !hasIdx) return 'pending'
+      return 'partial'
+    }
+    case '0003_obsidian_source_path.sql': {
+      const hasCol = taskCols.has('source_path')
+      const hasIdx = indexes.has('idx_tasks_source_path')
+      if (hasCol && hasIdx) return 'applied'
+      if (!hasCol && !hasIdx) return 'pending'
+      return 'partial'
+    }
+    case '0004_obsidian_path_key.sql': {
+      const hasCol = taskCols.has('source_path_key')
+      const hasIdx = indexes.has('idx_tasks_section_source_path_key')
+      if (hasCol && hasIdx) return 'applied'
+      if (!hasCol && !hasIdx) return 'pending'
+      return 'partial'
+    }
+    case '0005_repair_obsidian_path_keys.sql': {
+      const has0006 =
+        taskCols.has('kind') &&
+        taskCols.has('revision') &&
+        tables.has('task_changes') &&
+        tables.has('migration_0006_unresolved')
+      if (has0006) return 'applied'
+      if (taskCols.has('source_path_key') && indexes.has('idx_tasks_section_source_path_key')) {
+        return 'applied'
+      }
+      return 'pending'
+    }
+    case '0006_planner_integrity.sql': {
+      const hasTempLeftover =
+        tables.has('tasks_next') || tables.has('task_tags_next') || tables.has('task_sequence_backup')
+      if (hasTempLeftover) return 'partial'
+
+      const requiredTaskCols = [
+        'kind',
+        'linked_note_id',
+        'spawned_by',
+        'anchor_day',
+        'revision',
+        'change_token',
+        'create_key',
+        'deleted',
+      ]
+      const requiredSectionCols = ['is_vault', 'create_key']
+      const requiredTables = ['task_changes', 'migration_0006_unresolved']
+      const requiredIndexes = ['idx_sections_create_key', 'idx_tasks_spawned_by', 'idx_tasks_kind']
+
+      const present =
+        countPresent(taskCols, requiredTaskCols) +
+        countPresent(sectionCols, requiredSectionCols) +
+        countPresent(tables, requiredTables) +
+        countPresent(indexes, requiredIndexes)
+      const total =
+        requiredTaskCols.length +
+        requiredSectionCols.length +
+        requiredTables.length +
+        requiredIndexes.length
+
+      if (present === total) return 'applied'
+      if (present === 0) return 'pending'
+      return 'partial'
+    }
+    case '0007_workspace_customization.sql': {
+      const requiredSectionCols = ['sort_order', 'pinned', 'hidden', 'archived']
+      const requiredTaskCols = ['sort_order']
+      const requiredIndexes = ['idx_sections_order', 'idx_tasks_sort_order']
+
+      const present =
+        countPresent(sectionCols, requiredSectionCols) +
+        countPresent(taskCols, requiredTaskCols) +
+        countPresent(indexes, requiredIndexes)
+      const total = requiredSectionCols.length + requiredTaskCols.length + requiredIndexes.length
+
+      if (present === total) return 'applied'
+      if (present === 0) return 'pending'
+      return 'partial'
+    }
     default:
-      return false
+      return 'pending'
   }
 }
 
-export function migrateLocal({ persistDir = defaultPersistDir, quiet = false } = {}) {
-  const log = quiet ? () => {} : (msg) => console.log(msg)
-  const migrations = listMigrationFiles()
+export function planMigrations(snapshot, migrations) {
+  const isFresh = !snapshot.tables.has('tasks') && !snapshot.tables.has('sections')
+  if (isFresh) {
+    return { fresh: true, backfill: [], pending: [], partial: [] }
+  }
 
-  // Ensure Wrangler has provisioned the local D1 database file for tasker-db
-  let sqlitePath = findLocalD1Sqlite(persistDir)
+  const backfill = []
+  const pending = []
+  const partial = []
+
+  for (const name of migrations) {
+    if (snapshot.recorded.has(name)) continue
+    const state = classifyMigrationState(snapshot, name)
+    if (state === 'applied') backfill.push(name)
+    else if (state === 'partial') partial.push(name)
+    else pending.push(name)
+  }
+
+  return { fresh: false, backfill, pending, partial }
+}
+
+export function inspectSchema(queryRows) {
+  const tableRows = queryRows("SELECT name FROM sqlite_master WHERE type = 'table';")
+  const indexRows = queryRows("SELECT name FROM sqlite_master WHERE type = 'index';")
+  const tables = new Set(tableRows.map((row) => String(row.name)))
+  const indexes = new Set(indexRows.map((row) => String(row.name)))
+  const columns = {}
+  for (const table of ['sections', 'tasks', 'tags', 'task_tags']) {
+    if (tables.has(table)) {
+      columns[table] = new Set(queryRows(`PRAGMA table_info(${table});`).map((row) => String(row.name)))
+    } else {
+      columns[table] = new Set()
+    }
+  }
+  const recorded = tables.has('schema_migrations')
+    ? new Set(queryRows('SELECT name FROM schema_migrations;').map((row) => String(row.name)))
+    : new Set()
+
+  return { tables, indexes, columns, recorded }
+}
+
+export function createSqliteExecutor(db) {
+  return {
+    queryRows(sql) {
+      return db.prepare(sql).all()
+    },
+    execSql(sql) {
+      db.exec(sql)
+    },
+    applySchemaFile(filePath) {
+      db.exec('BEGIN;')
+      try {
+        db.exec(readFileSync(filePath, 'utf8'))
+        db.exec('COMMIT;')
+      } catch (cause) {
+        db.exec('ROLLBACK;')
+        throw cause
+      }
+    },
+    applyMigrationFile(name, filePath) {
+      const sql = readFileSync(filePath, 'utf8')
+      const needsFkOff = name.startsWith('0006_')
+      if (needsFkOff) db.exec('PRAGMA foreign_keys = OFF;')
+      db.exec('BEGIN;')
+      try {
+        db.exec(sql)
+        db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)').run(name)
+        db.exec('COMMIT;')
+      } catch (cause) {
+        db.exec('ROLLBACK;')
+        throw cause
+      } finally {
+        if (needsFkOff) db.exec('PRAGMA foreign_keys = ON;')
+      }
+    },
+    checkForeignKeys() {
+      return db.prepare('PRAGMA foreign_key_check;').all()
+    },
+  }
+}
+
+function createRemoteD1Executor() {
+  const queryRows = (sql) => {
+    const output = runWrangler([
+      'd1',
+      'execute',
+      'tasker-db',
+      '--remote',
+      '--json',
+      '--command',
+      sql,
+    ])
+    const parsed = JSON.parse(output)
+    return parsed?.[0]?.results ?? []
+  }
+
+  return {
+    queryRows,
+    execSql(sql) {
+      runWrangler(['d1', 'execute', 'tasker-db', '--remote', '--command', sql])
+    },
+    applySchemaFile() {
+      runWrangler(['d1', 'execute', 'tasker-db', '--remote', '--file', 'schema.sql'], {
+        stdio: 'inherit',
+      })
+    },
+    applyMigrationFile(name) {
+      runWrangler(['d1', 'execute', 'tasker-db', '--remote', '--file', join('migrations', name)], {
+        stdio: 'inherit',
+      })
+      runWrangler([
+        'd1',
+        'execute',
+        'tasker-db',
+        '--remote',
+        '--command',
+        `CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT OR IGNORE INTO schema_migrations (name) VALUES (${sqlString(name)});`,
+      ])
+    },
+    checkForeignKeys() {
+      return queryRows('PRAGMA foreign_key_check;')
+    },
+  }
+}
+
+export function runMigrationPlan(
+  executor,
+  { quiet = false, dir = migrationsDir, schema = schemaFile } = {},
+) {
+  const log = quiet ? () => {} : (msg) => console.log(msg)
+  const migrations = listMigrationFiles(dir)
+  const snapshot = inspectSchema(executor.queryRows)
+  const plan = planMigrations(snapshot, migrations)
+
+  if (plan.fresh) {
+    log('Fresh database detected — applying schema.sql...')
+    executor.applySchemaFile(schema)
+    executor.execSql(
+      'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);',
+    )
+    for (const name of migrations) {
+      executor.execSql(`INSERT OR IGNORE INTO schema_migrations (name) VALUES (${sqlString(name)});`)
+    }
+    const fkIssues = executor.checkForeignKeys()
+    if (fkIssues.length > 0) {
+      throw new Error(`Foreign key integrity check failed after initialization: ${JSON.stringify(fkIssues.slice(0, 5))}`)
+    }
+    log(`Initialized database with schema.sql (${migrations.length} migrations recorded).`)
+    return { fresh: true, applied: [], backfilled: [], recorded: [...migrations] }
+  }
+
+  if (plan.partial.length > 0) {
+    throw new Error(
+      `Refusing to run migrations: partially applied migration state detected for ${plan.partial.join(', ')}. Inspect the database schema or restore from backup before retrying.`,
+    )
+  }
+
+  executor.execSql(
+    'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);',
+  )
+
+  for (const name of plan.backfill) {
+    executor.execSql(`INSERT OR IGNORE INTO schema_migrations (name) VALUES (${sqlString(name)});`)
+  }
+  if (plan.backfill.length > 0) {
+    log(`Recorded ${plan.backfill.length} verified existing migration(s): ${plan.backfill.join(', ')}`)
+  }
+
+  if (plan.pending.length === 0) {
+    log('Database is up to date (no pending migrations).')
+    return {
+      fresh: false,
+      applied: [],
+      backfilled: plan.backfill,
+      recorded: [...new Set([...snapshot.recorded, ...plan.backfill])].sort(),
+    }
+  }
+
+  const applied = []
+  for (const name of plan.pending) {
+    log(`Applying migration ${name}...`)
+    try {
+      executor.applyMigrationFile(name, join(dir, name))
+    } catch (cause) {
+      throw new Error(`Migration ${name} failed: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        cause,
+      })
+    }
+    applied.push(name)
+  }
+
+  const fkIssues = executor.checkForeignKeys()
+  if (fkIssues.length > 0) {
+    throw new Error(`Foreign key integrity check failed after migration: ${JSON.stringify(fkIssues.slice(0, 5))}`)
+  }
+
+  log(`Applied ${applied.length} migration(s): ${applied.join(', ')}`)
+  return {
+    fresh: false,
+    applied,
+    backfilled: plan.backfill,
+    recorded: [...new Set([...snapshot.recorded, ...plan.backfill, ...applied])].sort(),
+  }
+}
+
+export function migrateDatabase(db, { quiet = false, dir = migrationsDir, schema = schemaFile } = {}) {
+  db.exec('PRAGMA foreign_keys = ON;')
+  return runMigrationPlan(createSqliteExecutor(db), { quiet, dir, schema })
+}
+
+export function migrateLocal({ persistDir = defaultPersistDir, quiet = false, sqliteFile = null } = {}) {
+  const log = quiet ? () => {} : (msg) => console.log(msg)
+
+  let sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
   if (!sqlitePath) {
     log('Initializing local D1 database store...')
     runWrangler(
       ['d1', 'execute', 'tasker-db', '--local', '--persist-to', persistDir, '--command', 'SELECT 1;'],
       { persistDir },
     )
-    sqlitePath = findLocalD1Sqlite(persistDir)
+    sqlitePath = findLocalD1Sqlite(persistDir, { sqliteFile })
     if (!sqlitePath) {
       throw new Error(`Could not locate local D1 SQLite file under ${persistDir}.`)
     }
@@ -84,127 +383,16 @@ export function migrateLocal({ persistDir = defaultPersistDir, quiet = false } =
 
   const db = new DatabaseSync(sqlitePath)
   try {
-    db.exec('PRAGMA foreign_keys = ON;')
-    const isFresh = !tableExists(db, 'tasks') && !tableExists(db, 'sections')
-
-    if (isFresh) {
-      log('Fresh database detected — applying schema.sql...')
-      db.exec(readFileSync(schemaFile, 'utf8'))
-      db.exec(`
-        CREATE TABLE IF NOT EXISTS schema_migrations (
-          name TEXT PRIMARY KEY,
-          applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-        );
-      `)
-      const insert = db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)')
-      for (const name of migrations) {
-        insert.run(name)
-      }
-      log(`Initialized database with schema.sql (${migrations.length} migrations recorded).`)
-      return { fresh: true, applied: [], recorded: migrations, sqlitePath }
-    }
-
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        name TEXT PRIMARY KEY,
-        applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-    `)
-
-    const recordedSet = new Set(
-      db.prepare('SELECT name FROM schema_migrations').all().map((row) => String(row.name)),
-    )
-
-    // Backfill migration records for databases created before schema_migrations existed
-    const insertRecord = db.prepare('INSERT OR IGNORE INTO schema_migrations (name) VALUES (?)')
-    for (const name of migrations) {
-      if (!recordedSet.has(name) && detectLegacyApplied(db, name)) {
-        insertRecord.run(name)
-        recordedSet.add(name)
-      }
-    }
-
-    const pending = migrations.filter((name) => !recordedSet.has(name))
-    if (pending.length === 0) {
-      log('Database is up to date (no pending migrations).')
-      return { fresh: false, applied: [], recorded: [...recordedSet], sqlitePath }
-    }
-
-    const applied = []
-    for (const name of pending) {
-      const sql = readFileSync(join(migrationsDir, name), 'utf8')
-      log(`Applying migration ${name}...`)
-      // Migration 0006 rebuilds tables with foreign keys, so run with FK off during rebuild then verify after.
-      const needsFkOff = name.startsWith('0006_')
-      if (needsFkOff) db.exec('PRAGMA foreign_keys = OFF;')
-      db.exec('BEGIN;')
-      try {
-        db.exec(sql)
-        insertRecord.run(name)
-        db.exec('COMMIT;')
-      } catch (cause) {
-        db.exec('ROLLBACK;')
-        throw new Error(`Migration ${name} failed: ${cause instanceof Error ? cause.message : String(cause)}`)
-      } finally {
-        if (needsFkOff) db.exec('PRAGMA foreign_keys = ON;')
-      }
-      applied.push(name)
-    }
-
-    const fkIssues = db.prepare('PRAGMA foreign_key_check;').all()
-    if (fkIssues.length > 0) {
-      throw new Error(`Foreign key integrity check failed after migration: ${JSON.stringify(fkIssues.slice(0, 5))}`)
-    }
-
-    log(`Applied ${applied.length} migration(s): ${applied.join(', ')}`)
-    return { fresh: false, applied, recorded: [...recordedSet, ...applied], sqlitePath }
+    const result = migrateDatabase(db, { quiet })
+    return { ...result, sqlitePath }
   } finally {
     db.close()
   }
 }
 
-function migrateRemote() {
-  const migrations = listMigrationFiles()
-  console.log('Checking remote Cloudflare D1 database (tasker-db)...')
-  runWrangler([
-    'd1',
-    'execute',
-    'tasker-db',
-    '--remote',
-    '--command',
-    'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);',
-  ])
-  const output = runWrangler([
-    'd1',
-    'execute',
-    'tasker-db',
-    '--remote',
-    '--json',
-    '--command',
-    'SELECT name FROM schema_migrations;',
-  ])
-  const parsed = JSON.parse(output)
-  const appliedSet = new Set((parsed?.[0]?.results ?? []).map((row) => String(row.name)))
-  const pending = migrations.filter((name) => !appliedSet.has(name))
-  if (pending.length === 0) {
-    console.log('Remote D1 database is already up to date.')
-    return
-  }
-  for (const name of pending) {
-    console.log(`Applying remote migration ${name}...`)
-    runWrangler(['d1', 'execute', 'tasker-db', '--remote', '--file', join('migrations', name)], {
-      stdio: 'inherit',
-    })
-    runWrangler([
-      'd1',
-      'execute',
-      'tasker-db',
-      '--remote',
-      '--command',
-      `INSERT OR IGNORE INTO schema_migrations (name) VALUES ('${name.replace(/'/g, "''")}');`,
-    ])
-  }
-  console.log(`Remote migration complete (${pending.length} applied).`)
+export function migrateRemote({ quiet = false } = {}) {
+  if (!quiet) console.log('Checking remote Cloudflare D1 database (tasker-db)...')
+  return runMigrationPlan(createRemoteD1Executor(), { quiet })
 }
 
 if (resolve(process.argv[1] ?? '') === resolve(new URL(import.meta.url).pathname)) {
@@ -212,10 +400,11 @@ if (resolve(process.argv[1] ?? '') === resolve(new URL(import.meta.url).pathname
   const isRemote = argv.includes('--remote')
   const quiet = argv.includes('--quiet')
   const customPersist = parseFlagValue(argv, '--persist-to')
+  const customDb = parseFlagValue(argv, '--db')
   const persistDir = customPersist ? resolve(customPersist) : defaultPersistDir
   try {
-    if (isRemote) migrateRemote()
-    else migrateLocal({ persistDir, quiet })
+    if (isRemote) migrateRemote({ quiet })
+    else migrateLocal({ persistDir, quiet, sqliteFile: customDb })
   } catch (cause) {
     console.error('Migration error:', cause instanceof Error ? cause.message : cause)
     process.exit(1)
