@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { CompletedHistoryState } from '../app/useTaskMutations'
 import { EmptyState } from '../components/EmptyState'
 import { SectionPicker } from '../components/SectionPicker'
@@ -16,6 +15,9 @@ const fallbackHistoryState: CompletedHistoryState = {
 }
 
 type StackedPlannerViewProps = {
+  sectionId: number | null
+  showDone: boolean
+  onFilter: (section: number | null, done: boolean) => void
   sections: Section[]
   tasks: Task[]
   selectedIds?: Set<number>
@@ -28,6 +30,9 @@ type StackedPlannerViewProps = {
 }
 
 export function StackedPlannerView({
+  sectionId,
+  showDone,
+  onFilter,
   sections,
   tasks,
   selectedIds,
@@ -38,8 +43,6 @@ export function StackedPlannerView({
   getCompletedHistoryState,
   onLoadMoreCompleted,
 }: StackedPlannerViewProps) {
-  const [sectionId, setSectionId] = useState<number | null>(null)
-  const [showDone, setShowDone] = useState(false)
 
   const sectionFiltered = tasks.filter((task) => {
     if (sectionId !== null && (task.section_id ?? -1) !== sectionId) return false
@@ -55,7 +58,7 @@ export function StackedPlannerView({
   const historyState = getCompletedHistoryState ? getCompletedHistoryState(sectionId) : fallbackHistoryState
 
   function handleSectionChange(nextSectionId: number | null) {
-    setSectionId(nextSectionId)
+    onFilter(nextSectionId, showDone)
     if (showDone && onLoadMoreCompleted && getCompletedHistoryState) {
       const nextState = getCompletedHistoryState(nextSectionId)
       if (!nextState.loaded && nextState.hasMore && !nextState.loading) {
@@ -78,7 +81,7 @@ export function StackedPlannerView({
             className="button"
             onClick={() => {
               const next = !showDone
-              setShowDone(next)
+              onFilter(sectionId, next)
               if (next && !historyState.loaded && historyState.hasMore && !historyState.loading && onLoadMoreCompleted) {
                 void onLoadMoreCompleted(sectionId)
               }

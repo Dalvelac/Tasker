@@ -11,7 +11,9 @@ type UseWorkspacePanesOptions = {
 }
 
 export function useWorkspacePanes({ config, updateConfig }: UseWorkspacePanesOptions) {
-  const [activePane, setActivePane] = useState<ActivePane>('primary')
+  const [activePane, setActivePane] = useState<ActivePane>(() => config.workspace.splitEnabled
+    ? config.layouts.find(l => l.id === config.activeLayoutId)?.activePane ?? 'primary'
+    : 'primary')
 
   const focusActivePane = useCallback((pane: ActivePane, defer = false) => {
     setActivePane(pane)
@@ -83,6 +85,7 @@ export function useWorkspacePanes({ config, updateConfig }: UseWorkspacePanesOpt
           ...prev.workspace,
           ...(enableSplit ? { splitEnabled: true } : {}),
           secondaryView,
+          secondaryParams: {},
         },
       }))
     },

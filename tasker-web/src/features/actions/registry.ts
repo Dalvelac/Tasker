@@ -7,6 +7,9 @@ export type ActionId =
   | 'palette.open'
   | 'search.open'
   | 'shortcuts.help'
+  | 'layout.manage'
+  | 'layout.next'
+  | 'layout.previous'
   | 'inbox.triage'
   | 'task.quickAdd'
   | 'task.undo'
@@ -67,6 +70,33 @@ export type ActionDefinition = {
 
 export const actionRegistry: ActionDefinition[] = [
   // Global
+  {
+    id: 'layout.manage',
+    title: 'Manage workspace layouts',
+    description: 'Save, update or switch pane arrangements and sidebar visibility',
+    category: 'Workspace',
+    scope: 'workspace',
+    keywords: ['layout', 'name', 'split', 'switch'],
+    bindings: { default: 'Alt+W', vim: 'Alt+W', i3: 'Alt+W' },
+  },
+  {
+    id: 'layout.previous',
+    title: 'Previous workspace layout',
+    description: 'Restore the previous saved layout',
+    category: 'Workspace',
+    scope: 'workspace',
+    keywords: ['layout', 'switch'],
+    bindings: { default: 'Alt+[', vim: 'Alt+[', i3: 'Alt+[' },
+  },
+  {
+    id: 'layout.next',
+    title: 'Next workspace layout',
+    description: 'Restore the next saved layout',
+    category: 'Workspace',
+    scope: 'workspace',
+    keywords: ['layout', 'switch'],
+    bindings: { default: 'Alt+]', vim: 'Alt+]', i3: 'Alt+]' },
+  },
   {
     id: 'inbox.triage',
     title: 'Triage inbox',

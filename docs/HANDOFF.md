@@ -20,3 +20,8 @@ SQLite staging now takes a consistent snapshot of the source and rejects unsuppo
 
 Refinement commit 14d54c5. Alt+I or the palette opens a stable queue of actionable unfiled tasks. The modal uses effective registry sequences, the existing bulk API and per-task revision checks. Tag assignment uses the existing tags and task_tags schema, an atomic D1 batch, and undo receipts. Partial batch successes are grouped on the existing ten-entry undo stack. A pass ends after one decision per item. Reopen to process remaining unfiled items again. No schema change. Unit/API 90/90, lint, build and both focused Chromium workflows passed. Inspected the queue screenshot. Next integrate named split layouts in versioned config.
 The full Chromium regression run passed 44/44.
+
+## Named workspace layouts
+
+ed652c0 completed triage. The layout manager uses explicit snapshots in version 1 configuration. Alt+W manages them, Alt+[ and Alt+] switch, and palette search matches layout names. Settings export/import includes snapshots. Planner and Calendar store filters in per-pane route parameters. The active layout restores at root, with explicit links taking precedence. Switches use the existing navigation guard, clear both selections, and refocus the saved pane. Hidden sections here affect only sidebar visibility, independent of global database flags. No migration needed. Inspected Chromium capture and tested 375px layout management, startup, switching, filters and deep links. 92 unit/API tests, lint and build passed. Next extend smart views and reusable tag editing.
+The full Chromium regression run passed 46/46.

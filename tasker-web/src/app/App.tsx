@@ -33,7 +33,10 @@ import { TodayView } from '../views/TodayView'
 import { UnscheduledView } from '../views/UnscheduledView'
 import { UpcomingView } from '../views/UpcomingView'
 import { navigationItems, type ViewId } from './navigation'
-import { navigate, useRoute, viewUrl } from './routes'
+import { LayoutsDialog } from '../components/LayoutsDialog'
+import { layoutParams } from '../features/config/store'
+import type { WorkspaceLayout } from '../features/config/types'
+import { beforeNavigation, commitRoute, navigate, useRoute, viewUrl } from './routes'
 import { useBulkSelection } from './useBulkSelection'
 import { useKeyboardController } from './useKeyboardController'
 import { useTaskerConfig } from './useTaskerConfig'
@@ -41,7 +44,7 @@ import { clearTaskSchedulePatch, useTaskMutations } from './useTaskMutations'
 import { useUndoStack } from './useUndoStack'
 import { useWorkspacePanes, type ActivePane } from './useWorkspacePanes'
 
-type Overlay = 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
+type Overlay = 'layouts' | 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
 
 function dateParam(value: string | null) {
   if (!value || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null
@@ -50,14 +53,12 @@ function dateParam(value: string | null) {
 }
 
 export default function App() {
-  const { view, params } = useRoute()
   const openView = useCallback((id: ViewId) => navigate(viewUrl(id)), [])
 
   const [error, setError] = useState<string | null>(null)
   const [overlay, setOverlay] = useState<Overlay>(null)
   const [paletteTargetId, setPaletteTargetId] = useState<number | null>(null)
   const [paletteInitialSubPage, setPaletteInitialSubPage] = useState<PaletteSubPage>(null)
-  const [showCompleted, setShowCompleted] = useState(true)
   const [listening, setListening] = useState<ActionId | null>(null)
   const [quickstartDismissed, setQuickstartDismissed] = useState(() => {
     try {
@@ -101,6 +102,9 @@ export default function App() {
     deleteSmartWorkspace,
   } = useTaskerConfig(() => resetPaneRef.current())
 
+  const activeLayout = config.layouts.find(l => l.id === config.activeLayoutId)
+  const { view, params } = useRoute(activeLayout ? viewUrl(activeLayout.view, activeLayout.params) : '')
+  const [showCompleted, setShowCompleted] = useState(activeLayout?.showCompleted ?? true)
   const panes = useWorkspacePanes({ config, updateConfig })
   useEffect(() => {
     resetPaneRef.current = () => panes.setActivePane('primary')
@@ -159,7 +163,7 @@ export default function App() {
     }
   }, [primaryRouteKey, clearPaneSelection])
 
-  const secondaryRouteKey = `${config.workspace.splitEnabled ? '1' : '0'}:${config.workspace.secondaryView}:${config.workspace.secondaryParams}`
+  const secondaryRouteKey = `${config.workspace.splitEnabled ? '1' : '0'}:${config.workspace.secondaryView}:${JSON.stringify(config.workspace.secondaryParams)}`
   const prevSecondaryRouteRef = useRef(secondaryRouteKey)
   useEffect(() => {
     if (prevSecondaryRouteRef.current !== secondaryRouteKey) {
@@ -175,7 +179,27 @@ export default function App() {
     setOverlay('palette')
   }, [])
 
+  function switchLayout(layout: WorkspaceLayout) {
+    closed()
+    beforeNavigation(() => {
+      clearPaneSelection('primary')
+      clearPaneSelection('secondary')
+      updateConfig(prev => ({
+        ...prev, activeLayoutId: layout.id, sidebar: layout.sidebar, workspace: layout.workspace,
+      }))
+      setShowCompleted(layout.showCompleted)
+      commitRoute(viewUrl(layout.view, layout.params))
+      panes.focusActivePane(layout.activePane, true)
+    })
+  }
+
   const keyboard = useKeyboardController({
+    cycleLayout: delta => {
+      const { layouts } = config
+      if (!layouts.length) { setOverlay('layouts'); return }
+      const index = activeLayout ? layouts.indexOf(activeLayout) : delta > 0 ? -1 : 0
+      switchLayout(layouts[(index + delta + layouts.length) % layouts.length])
+    },
     view,
     params,
     today,
@@ -220,6 +244,12 @@ export default function App() {
   const activeSmartId = view === 'smart' ? params.get('id') : null
 
   function renderView(targetView: ViewId, viewParams: URLSearchParams, pane: ActivePane) {
+    function changeParams(next: Record<string, string | null>, replace = false) {
+      if (pane === 'primary') navigate(viewUrl(targetView, next), replace)
+      else updateConfig(prev => ({
+        ...prev, workspace: { ...prev.workspace, secondaryParams: layoutParams(next) },
+      }))
+    }
     const common = {
       ...actions,
       sections,
@@ -316,7 +346,7 @@ export default function App() {
             workspace={ws}
             allWorkspaces={config.smartWorkspaces}
             {...common}
-            onSelectWorkspace={(id) => navigate(viewUrl('smart', { id }))}
+            onSelectWorkspace={(id) => changeParams({ id })}
             onSaveWorkspace={saveSmartWorkspace}
             onDeleteWorkspace={(id) => {
               deleteSmartWorkspace(id)
@@ -340,6 +370,9 @@ export default function App() {
         return (
           <StackedPlannerView
             {...common}
+            sectionId={Number(viewParams.get('section')) || null}
+            showDone={viewParams.get('done') === '1'}
+            onFilter={(section, done) => changeParams({ section: section ? String(section) : null, done: done ? '1' : null }, true)}
             getCompletedHistoryState={mutations.getCompletedHistoryState}
             onLoadMoreCompleted={mutations.loadMoreCompleted}
           />
@@ -347,6 +380,8 @@ export default function App() {
       case 'calendar':
         return (
           <CalendarView
+            params={viewParams}
+            onFilter={next => changeParams(next, true)}
             {...common}
             tasks={tasks}
             selectedDate={dateParam(viewParams.get('date'))}
@@ -356,7 +391,7 @@ export default function App() {
                 ? viewParams.get('month')!
                 : monthKey())
             }
-            onSelect={(date, m) => navigate(viewUrl('calendar', { date, month: m }))}
+            onSelect={(date, m) => changeParams({ ...Object.fromEntries(viewParams), date, month: m })}
           />
         )
       case 'upcoming':
@@ -454,6 +489,10 @@ export default function App() {
       }
     >
       <div className="hotkey-status">
+        <button className="button" type="button" onClick={() => setOverlay('layouts')} title="Workspace layouts">
+          <span className="layout-label">{activeLayout?.name ?? 'Layouts'}</span>
+          {bindings['layout.manage'] && <kbd aria-hidden="true">{bindings['layout.manage']}</kbd>}
+        </button>
         <button className="button" type="button" onClick={() => openPalette()}>
           Command Palette {bindings['palette.open'] && <kbd aria-hidden="true">{bindings['palette.open']}</kbd>}
         </button>
@@ -571,6 +610,16 @@ export default function App() {
           }}
         />
       )}
+      {overlay === 'layouts' && (
+        <LayoutsDialog config={config} sections={sections} onClose={closed} onSwitch={switchLayout}
+          snapshot={{
+            view, params: layoutParams(Object.fromEntries(params)), workspace: config.workspace,
+            activePane: panes.activePane, sidebar: config.sidebar, showCompleted,
+          }}
+          onSave={(layouts, activeLayoutId) => updateConfig(prev => ({ ...prev, layouts, activeLayoutId }))}
+          onSidebar={sidebar => updateConfig(prev => ({ ...prev, sidebar }))}
+        />
+      )}
       {overlay === 'triage' && (
         <TriageDialog tasks={visible} today={today} sections={sections} bindings={bindings}
           onClose={closed} onRefresh={mutations.refreshPlanner}
@@ -584,6 +633,8 @@ export default function App() {
       )}
       {overlay === 'palette' && (
         <CommandPalette
+          layouts={config.layouts}
+          onLayout={switchLayout}
           bindings={bindings}
           sections={sections}
           smartWorkspaces={config.smartWorkspaces}

@@ -4,7 +4,11 @@ import { applyConfigToDocument, loadConfig, saveConfig } from '../features/confi
 import type { KeybindingProfile, SmartWorkspace, TaskerConfig } from '../features/config/types'
 
 export function useTaskerConfig(onSplitDisabled?: () => void) {
-  const [config, setConfig] = useState<TaskerConfig>(loadConfig)
+  const [config, setConfig] = useState<TaskerConfig>(() => {
+    const saved = loadConfig()
+    const active = !location.hash && saved.layouts.find(l => l.id === saved.activeLayoutId)
+    return active ? { ...saved, sidebar: active.sidebar, workspace: active.workspace } : saved
+  })
 
   const updateConfig = useCallback((updater: (prev: TaskerConfig) => TaskerConfig) => {
     setConfig((prev) => {

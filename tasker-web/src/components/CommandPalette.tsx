@@ -5,7 +5,7 @@ import { navigationItems } from '../app/navigation'
 import { navigate, viewUrl } from '../app/routes'
 import { frecencyBoost, fuzzyScore, loadFrecency, recordCommandUse } from '../features/actions/fuzzy'
 import { actionRegistry, type ActionId } from '../features/actions/registry'
-import type { KeybindingProfile, SmartWorkspace } from '../features/config/types'
+import type { KeybindingProfile, SmartWorkspace, WorkspaceLayout } from '../features/config/types'
 import type { Section } from '../features/sections/types'
 import type { Task, TaskInput, TaskPriority } from '../features/tasks/types'
 import { useSearch } from '../features/tasks/useSearch'
@@ -36,6 +36,8 @@ type PaletteItem = {
 type CommandPaletteProps = {
   bindings: Record<ActionId, string | null>
   sections: Section[]
+  layouts: WorkspaceLayout[]
+  onLayout: (layout: WorkspaceLayout) => void
   smartWorkspaces: SmartWorkspace[]
   tasks: Task[]
   focusedTask: Task | null
@@ -56,6 +58,8 @@ export function CommandPalette({
   bindings,
   sections,
   smartWorkspaces,
+  layouts,
+  onLayout,
   tasks,
   focusedTask,
   selectedCount,
@@ -350,6 +354,18 @@ export function CommandPalette({
       }
     }
 
+    if (prefix === null) {
+      for (const layout of layouts) {
+        const base = cleanQuery ? fuzzyScore(cleanQuery, layout.name, ['layout', 'workspace']) : 300
+        if (!base) continue
+        list.push({
+          id: 'layout:' + layout.id, group: 'Layouts', title: layout.name,
+          subtitle: layout.view + (layout.workspace.splitEnabled ? ' + ' + layout.workspace.secondaryView : ''),
+          score: base, run: () => onLayout(layout),
+        })
+      }
+    }
+
     // Sections & Smart Workspaces
     if (prefix === null || prefix === '#') {
       for (const section of sections.filter((s) => !s.archived)) {
@@ -418,6 +434,8 @@ export function CommandPalette({
     currentProfile,
     frecency,
     hasTarget,
+    layouts,
+    onLayout,
     onClose,
     onExecuteAction,
     onMoveTargetToSection,

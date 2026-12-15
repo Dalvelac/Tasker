@@ -1,4 +1,4 @@
-import { navigationItems, type ViewId } from '../../app/navigation.ts'
+import { navigationItems, routableViews, type ViewId } from '../../app/navigation.ts'
 import { shortcutStorageKey, type ShortcutAction } from '../shortcuts.ts'
 import type { TaskPriority, TaskStatus } from '../tasks/types'
 import type {
@@ -11,6 +11,7 @@ import type {
   SmartWorkspaceFilter,
   TaskerConfig,
   ThemeMode,
+  WorkspaceLayout,
 } from './types'
 
 export const configStorageKey = 'tasker.config.v1'
@@ -71,6 +72,7 @@ export function createDefaultConfig(): TaskerConfig {
       density: 'comfortable',
       collapsedGroups: {},
       hiddenViews: [],
+      hiddenSectionIds: [],
       viewOrder: navigationItems.map((item) => item.id),
       showSections: true,
       showSmartWorkspaces: true,
@@ -82,6 +84,8 @@ export function createDefaultConfig(): TaskerConfig {
       secondaryView: 'obsidian',
       secondaryParams: {},
     },
+    layouts: [],
+    activeLayoutId: null,
     smartWorkspaces: defaultSmartWorkspaces,
     dashboard: {
       widgets: ['stats', 'heatmap', 'today', 'quickCapture', 'focusStats', 'pendingSections', 'nextTask'],
@@ -140,6 +144,119 @@ const validDateWindows = new Set<NonNullable<SmartWorkspaceFilter['dateWindow']>
   'unscheduled',
   'dated',
 ])
+
+export const MAX_LAYOUTS = 32
+export const MAX_LAYOUT_NAME = 64
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isRoute(value: unknown): value is ViewId {
+  return typeof value === 'string' && routableViews.includes(value as ViewId)
+}
+
+function safeKey(key: string) {
+  return key !== '__proto__' && key !== 'constructor' && key !== 'prototype'
+}
+
+// Save view filters, never the transient task editor or nested user data.
+export function layoutParams(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {}
+  return Object.fromEntries(
+    Object.entries(raw).filter((entry): entry is [string, string] =>
+      safeKey(entry[0]) && entry[0] !== 'task' && typeof entry[1] === 'string',
+    ),
+  )
+}
+
+function normalizeSidebar(raw: unknown, defaults: TaskerConfig['sidebar']): TaskerConfig['sidebar'] {
+  const sidebar = isRecord(raw) ? raw : {}
+  const views = (value: unknown) => Array.isArray(value)
+    ? value.filter((v): v is ViewId => typeof v === 'string' && validViews.has(v))
+    : []
+  const groups = isRecord(sidebar.collapsedGroups) ? sidebar.collapsedGroups : {}
+  const hidden = Array.isArray(sidebar.hiddenSectionIds)
+    ? sidebar.hiddenSectionIds.filter((id): id is number => Number.isSafeInteger(id) && id > 0)
+    : []
+  return {
+    collapsed: sidebar.collapsed === true,
+    density: validDensities.has(sidebar.density as DensityMode) ? sidebar.density as DensityMode : defaults.density,
+    collapsedGroups: Object.fromEntries(
+      Object.entries(groups).filter((entry): entry is [string, boolean] => safeKey(entry[0]) && typeof entry[1] === 'boolean'),
+    ),
+    hiddenViews: [...new Set(views(sidebar.hiddenViews))],
+    hiddenSectionIds: [...new Set(hidden)],
+    viewOrder: [...new Set([...views(sidebar.viewOrder), ...defaults.viewOrder])],
+    showSections: sidebar.showSections !== false,
+    showSmartWorkspaces: sidebar.showSmartWorkspaces !== false,
+  }
+}
+
+function normalizeWorkspace(raw: unknown, defaults: TaskerConfig['workspace']): TaskerConfig['workspace'] {
+  const workspace = isRecord(raw) ? raw : {}
+  const ratio = workspace.splitRatio
+  return {
+    splitEnabled: workspace.splitEnabled === true,
+    splitOrientation: workspace.splitOrientation === 'vertical' ? 'vertical' : 'horizontal',
+    splitRatio: typeof ratio === 'number' && Number.isFinite(ratio)
+      ? Math.min(0.75, Math.max(0.25, ratio))
+      : defaults.splitRatio,
+    secondaryView: isRoute(workspace.secondaryView) ? workspace.secondaryView : defaults.secondaryView,
+    secondaryParams: layoutParams(workspace.secondaryParams),
+  }
+}
+
+function readLayouts(raw: unknown, defaults: TaskerConfig, errors: string[]): WorkspaceLayout[] {
+  if (raw === undefined) return []
+  if (!Array.isArray(raw) || raw.length > MAX_LAYOUTS) {
+    errors.push(`layouts must be an array of up to ${MAX_LAYOUTS} layouts.`)
+    return []
+  }
+  const layouts: WorkspaceLayout[] = []
+  const ids = new Set<string>()
+  const names = new Set<string>()
+  for (const [index, item] of raw.entries()) {
+    const path = `layouts[${index}]`
+    if (!isRecord(item)) {
+      errors.push(`${path} must be an object.`)
+      continue
+    }
+    const id = typeof item.id === 'string' ? item.id.trim() : ''
+    const name = typeof item.name === 'string' ? item.name.trim().normalize('NFC') : ''
+    if (!id || ids.has(id)) errors.push(`${path}.id must be a non-empty, unique string.`)
+    if (!name || name.length > MAX_LAYOUT_NAME || names.has(name.toLowerCase())) {
+      errors.push(`${path}.name must be unique and contain 1–${MAX_LAYOUT_NAME} characters.`)
+    }
+    ids.add(id)
+    names.add(name.toLowerCase())
+    if (!isRoute(item.view)) {
+      errors.push(`${path}.view must be a valid Tasker view.`)
+      continue
+    }
+    for (const key of ['params', 'workspace', 'sidebar']) {
+      if (item[key] !== undefined && !isRecord(item[key])) errors.push(`${path}.${key} must be an object.`)
+    }
+    if (isRecord(item.workspace)) {
+      const { secondaryView, secondaryParams } = item.workspace
+      if (secondaryView !== undefined && !isRoute(secondaryView)) {
+        errors.push(`${path}.workspace.secondaryView must be a valid Tasker view.`)
+      }
+      if (secondaryParams !== undefined && !isRecord(secondaryParams)) {
+        errors.push(`${path}.workspace.secondaryParams must be an object.`)
+      }
+    }
+    const workspace = normalizeWorkspace(item.workspace, defaults.workspace)
+    layouts.push({
+      id, name, view: item.view, params: layoutParams(item.params),
+      workspace,
+      sidebar: normalizeSidebar(item.sidebar, defaults.sidebar),
+      activePane: workspace.splitEnabled && item.activePane === 'secondary' ? 'secondary' : 'primary',
+      showCompleted: item.showCompleted !== false,
+    })
+  }
+  return layouts
+}
 
 export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig } | { ok: false; errors: string[] } {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -282,24 +399,14 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
     }
   }
 
+  const layouts = readLayouts(input.layouts, defaults, errors)
+  const activeLayoutId = typeof input.activeLayoutId === 'string' ? input.activeLayoutId.trim() : null
+  if (input.activeLayoutId != null && !layouts.some((layout) => layout.id === activeLayoutId)) {
+    errors.push('activeLayoutId must reference a saved layout or be null.')
+  }
   if (errors.length > 0) return { ok: false, errors }
 
-  const sidebarIn = (input.sidebar && typeof input.sidebar === 'object' ? input.sidebar : {}) as Record<string, unknown>
-  const workspaceIn = (input.workspace && typeof input.workspace === 'object' ? input.workspace : {}) as Record<string, unknown>
-  const dashboardIn = (input.dashboard && typeof input.dashboard === 'object' ? input.dashboard : {}) as Record<string, unknown>
-
-  const ratioRaw = typeof workspaceIn.splitRatio === 'number' ? workspaceIn.splitRatio : defaults.workspace.splitRatio
-  const splitRatio = Math.min(0.75, Math.max(0.25, Number.isFinite(ratioRaw) ? ratioRaw : 0.52))
-
-  const viewOrderRaw = Array.isArray(sidebarIn.viewOrder)
-    ? sidebarIn.viewOrder.filter((v): v is ViewId => typeof v === 'string' && validViews.has(v))
-    : defaults.sidebar.viewOrder
-  const viewOrder = [...new Set([...viewOrderRaw, ...defaults.sidebar.viewOrder])]
-
-  const hiddenViews = Array.isArray(sidebarIn.hiddenViews)
-    ? sidebarIn.hiddenViews.filter((v): v is ViewId => typeof v === 'string' && validViews.has(v))
-    : []
-
+  const dashboardIn = isRecord(input.dashboard) ? input.dashboard : {}
   const widgetsRaw = Array.isArray(dashboardIn.widgets)
     ? dashboardIn.widgets.filter((w): w is DashboardWidgetId => typeof w === 'string' && validWidgets.has(w))
     : defaults.dashboard.widgets
@@ -313,35 +420,10 @@ export function validateConfig(raw: unknown): { ok: true; config: TaskerConfig }
     keybindingProfile: (input.keybindingProfile as KeybindingProfile) ?? defaults.keybindingProfile,
     interactionMode: (input.interactionMode as InteractionMode) ?? defaults.interactionMode,
     keybindings,
-    sidebar: {
-      collapsed: typeof sidebarIn.collapsed === 'boolean' ? sidebarIn.collapsed : false,
-      density: validDensities.has(sidebarIn.density as DensityMode)
-        ? (sidebarIn.density as DensityMode)
-        : defaults.sidebar.density,
-      collapsedGroups:
-        sidebarIn.collapsedGroups && typeof sidebarIn.collapsedGroups === 'object' && !Array.isArray(sidebarIn.collapsedGroups)
-          ? (sidebarIn.collapsedGroups as Record<string, boolean>)
-          : {},
-      hiddenViews,
-      viewOrder,
-      showSections: typeof sidebarIn.showSections === 'boolean' ? sidebarIn.showSections : true,
-      showSmartWorkspaces: typeof sidebarIn.showSmartWorkspaces === 'boolean' ? sidebarIn.showSmartWorkspaces : true,
-    },
-    workspace: {
-      splitEnabled: Boolean(workspaceIn.splitEnabled),
-      splitOrientation: workspaceIn.splitOrientation === 'vertical' ? 'vertical' : 'horizontal',
-      splitRatio,
-      secondaryView:
-        typeof workspaceIn.secondaryView === 'string' && validViews.has(workspaceIn.secondaryView)
-          ? (workspaceIn.secondaryView as ViewId)
-          : defaults.workspace.secondaryView,
-      secondaryParams:
-        workspaceIn.secondaryParams && typeof workspaceIn.secondaryParams === 'object' && !Array.isArray(workspaceIn.secondaryParams)
-          ? Object.fromEntries(
-              Object.entries(workspaceIn.secondaryParams as Record<string, unknown>).map(([k, v]) => [k, String(v)]),
-            )
-          : {},
-    },
+    sidebar: normalizeSidebar(input.sidebar, defaults.sidebar),
+    workspace: normalizeWorkspace(input.workspace, defaults.workspace),
+    layouts,
+    activeLayoutId,
     smartWorkspaces,
     dashboard: {
       widgets: widgetsRaw.length > 0 ? widgetsRaw : defaults.dashboard.widgets,

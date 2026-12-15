@@ -11,6 +11,8 @@ import { sortTasks } from '../features/tasks/utils'
 import { addDays, addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey, todayKey } from '../lib/dates'
 
 type CalendarViewProps = {
+  params: URLSearchParams
+  onFilter: (params: Record<string, string | null>) => void
   selectedDate: string | null
   month: string
   onSelect: (date: string | null, month: string) => void
@@ -23,10 +25,13 @@ const daySteps = new Map([['ArrowLeft', -1], ['ArrowRight', 1], ['ArrowUp', -7],
 const statuses: Array<'all' | TaskStatus> = ['all', 'pending', 'in_progress', 'done', 'cancelled', 'postponed']
 const priorities: Array<'all' | TaskPriority> = ['all', 'low', 'normal', 'high', 'urgent']
 
-export function CalendarView({ sections, tasks, onCreateTask, selectedDate, month, onSelect }: CalendarViewProps) {
-  const [sectionId, setSectionId] = useState<number | null>(null)
-  const [status, setStatus] = useState<'all' | TaskStatus>('all')
-  const [priority, setPriority] = useState<'all' | TaskPriority>('all')
+export function CalendarView({ params, onFilter, sections, tasks, onCreateTask, selectedDate, month, onSelect }: CalendarViewProps) {
+  const sectionId = Number(params.get('section')) || null
+  const status = statuses.find(s => s === params.get('status')) ?? 'all'
+  const priority = priorities.find(p => p === params.get('priority')) ?? 'all'
+  function filter(key: string, value: string | null) {
+    onFilter({ ...Object.fromEntries(params), [key]: value === 'all' ? null : value })
+  }
   const [rangeState, setRangeState] = useState<{ rangeKey: string; rows: Task[] }>({ rangeKey: '', rows: [] })
   const calendarDays = useMemo(() => getMonthCalendarDays(month), [month])
   const rangeFrom = calendarDays[0]?.key ?? `${month}-01`
@@ -98,11 +103,11 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
       </div>
 
       <div className="calendar-toolbar card card--pad">
-        <SectionPicker filter sections={sections} value={sectionId} onChange={setSectionId} />
+        <SectionPicker filter sections={sections} value={sectionId} onChange={id => filter('section', id ? String(id) : null)} />
         <select
           aria-label="Filter by status"
           className="select"
-          onChange={(event) => setStatus(event.target.value as TaskStatus | 'all')}
+          onChange={(event) => filter('status', event.target.value)}
           value={status}
         >
           {statuses.map((item) => (
@@ -114,7 +119,7 @@ export function CalendarView({ sections, tasks, onCreateTask, selectedDate, mont
         <select
           aria-label="Filter by priority"
           className="select"
-          onChange={(event) => setPriority(event.target.value as TaskPriority | 'all')}
+          onChange={(event) => filter('priority', event.target.value)}
           value={priority}
         >
           {priorities.map((item) => (

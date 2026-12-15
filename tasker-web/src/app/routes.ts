@@ -31,9 +31,11 @@ export function commitRoute(hash: string, replace = false) {
   else history.pushState({ taskerIndex: index + 1 }, '', hash)
   window.dispatchEvent(new Event('tasker:route'))
 }
-export function useRoute() {
-  const [hash, setHash] = useState(() => location.hash)
+export function useRoute(fallback = '') {
+  const [initialHash] = useState(() => location.hash || fallback)
+  const [hash, setHash] = useState(initialHash)
   useLayoutEffect(() => {
+    if (!location.hash && initialHash) history.replaceState(history.state, '', initialHash)
     let index = history.state?.taskerIndex ?? 0
     let currentHash = location.hash
     let observedHash = currentHash
@@ -70,7 +72,7 @@ export function useRoute() {
       window.removeEventListener('popstate', traverse)
       window.removeEventListener('hashchange', traverse)
     }
-  }, [])
+  }, [initialHash])
   return readRoute(hash)
 }
 export function followLink(event: MouseEvent<HTMLAnchorElement>, hash: string) {

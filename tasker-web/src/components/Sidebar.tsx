@@ -113,7 +113,7 @@ export function Sidebar({
     }))
   }
 
-  const plannerSections = sections.filter((s) => !s.is_vault || s.pending_count > 0)
+  const plannerSections = sections.filter((s) => !config.sidebar.hiddenSectionIds.includes(s.id) && (!s.is_vault || s.pending_count > 0))
   const visibleSections = plannerSections.filter((s) => !s.hidden && !s.archived)
   const hiddenOrArchived = plannerSections.filter((s) => Boolean(s.hidden) || Boolean(s.archived))
 

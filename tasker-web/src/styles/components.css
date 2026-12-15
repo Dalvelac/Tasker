@@ -2760,3 +2760,15 @@ kbd {
 .triage-row { margin-top: 12px; }
 .triage-row form, .triage-row .select, .triage-row .field { flex: 1 1 140px; min-width: 0; }
 .triage-row:last-of-type { border-top: 1px solid var(--border); padding-top: 12px; }
+
+.layout-label { max-width: 16ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.layout-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.layout-line .field, .layout-entry > :first-child { flex: 1 1 220px; min-width: 0; }
+.layout-entry { padding-block: 9px; border-top: 1px solid var(--border); }
+.layout-entry > :first-child { justify-content: space-between; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+.layout-entry [aria-current=true] { border-color: var(--accent); }
+.layout-entry small, .layout-options p { color: var(--text-muted); }
+.layout-options { margin-block: 16px; font-size: 13px; }
+.layout-options summary { cursor: pointer; }
+.layout-options > div { display: grid; grid-template-columns: repeat(auto-fit,minmax(150px,1fr)); gap: 8px; padding-block: 12px; border-top: 1px solid var(--border); }
+.layout-options label { overflow-wrap: anywhere; }

@@ -37,6 +37,17 @@ export type DashboardWidgetId =
   | 'pendingSections'
   | 'nextTask'
 
+export type WorkspaceLayout = {
+  id: string
+  name: string
+  view: ViewId
+  params: Record<string, string>
+  workspace: TaskerConfig['workspace']
+  sidebar: TaskerConfig['sidebar']
+  activePane: 'primary' | 'secondary'
+  showCompleted: boolean
+}
+
 export type TaskerConfig = {
   version: 1
   theme: ThemeMode
@@ -51,6 +62,7 @@ export type TaskerConfig = {
     density: DensityMode
     collapsedGroups: Record<string, boolean>
     hiddenViews: ViewId[]
+    hiddenSectionIds: number[]
     viewOrder: ViewId[]
     showSections: boolean
     showSmartWorkspaces: boolean
@@ -62,6 +74,8 @@ export type TaskerConfig = {
     secondaryView: ViewId
     secondaryParams: Record<string, string>
   }
+  layouts: WorkspaceLayout[]
+  activeLayoutId: string | null
   smartWorkspaces: SmartWorkspace[]
   dashboard: {
     widgets: DashboardWidgetId[]

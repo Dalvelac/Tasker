@@ -35,6 +35,9 @@ Useful root commands:
 
 ## Core keyboard highlights
 
+- `Alt+I` starts Inbox triage. Mark tasks with `X`, apply a batch action, and undo it with `Ctrl+Z`.
+- `Alt+W` saves pane layouts and sidebar choices. Cycle them with `Alt+[` and `Alt+]`.
+
 - `S` files the focused task or selection. `Alt+S` toggles the sidebar. Use arrow keys to move between calendar days and `?` to switch keyboard profiles.
 
 - `Ctrl+K` (`Alt+D` in i3 profile) — Universal Command Palette (`>` commands, `#` sections, `/` tasks & notes, `+` natural-language capture)

@@ -35,7 +35,7 @@ function isTyping(target: EventTarget | null) {
   return target instanceof HTMLElement && (target.isContentEditable || !!target.closest('input,select,textarea'))
 }
 
-type Overlay = 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
+type Overlay = 'layouts' | 'triage' | 'add' | 'search' | 'palette' | 'shortcuts' | number | null
 
 type UseKeyboardControllerOptions = {
   view: ViewId
@@ -66,6 +66,7 @@ type UseKeyboardControllerOptions = {
   toggleSelectTask: (id: number, pane?: ActivePane) => void
   selectAllVisible: (pane: ActivePane) => void
   clearSelection: (pane?: ActivePane) => void
+  cycleLayout: (delta: number) => void
   toggleSplit: () => void
   toggleOrientation: () => void
   focusActivePane: (pane: ActivePane, defer?: boolean) => void
@@ -97,6 +98,7 @@ export function useKeyboardController({
   toggleSelectTask,
   selectAllVisible,
   clearSelection,
+  cycleLayout,
   toggleSplit,
   toggleOrientation,
   focusActivePane,
@@ -297,6 +299,13 @@ export function useKeyboardController({
         case 'nav.settings':
           openView('settings')
           return
+        case 'layout.manage':
+          setOverlay('layouts')
+          return
+        case 'layout.next':
+        case 'layout.previous':
+          cycleLayout(actionId === 'layout.next' ? 1 : -1)
+          return
         case 'pane.toggleSplit':
           toggleSplit()
           return
@@ -362,6 +371,7 @@ export function useKeyboardController({
       toggleSelectTask,
       selectAllVisible,
       clearSelection,
+      cycleLayout,
       openView,
       toggleSplit,
       toggleOrientation,
