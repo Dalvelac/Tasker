@@ -45,7 +45,7 @@ type UseKeyboardControllerOptions = {
   setOverlay: (overlay: Overlay) => void
   listening: ActionId | null
   activePane: ActivePane
-  selectedCount: number
+  selectedIds: Set<number>
   find: (id: number) => Task | undefined
   openView: (id: ViewId) => void
   openPalette: () => void
@@ -59,10 +59,11 @@ type UseKeyboardControllerOptions = {
     action: BulkTaskAction,
     options?: { date?: string; section_id?: number | null; priority?: TaskPriority },
     explicitIds?: number[],
+    pane?: ActivePane,
   ) => Promise<void>
-  toggleSelectTask: (id: number) => void
+  toggleSelectTask: (id: number, pane?: ActivePane) => void
   selectAllVisible: (pane: ActivePane) => void
-  clearSelection: () => void
+  clearSelection: (pane?: ActivePane) => void
   toggleSplit: () => void
   toggleOrientation: () => void
   focusActivePane: (pane: ActivePane, defer?: boolean) => void
@@ -80,7 +81,7 @@ export function useKeyboardController({
   setOverlay,
   listening,
   activePane,
-  selectedCount,
+  selectedIds,
   find,
   openView,
   openPalette,
@@ -145,7 +146,7 @@ export function useKeyboardController({
     async (actionId: ActionId, explicitTarget?: Task | null) => {
       const fromPalette = explicitTarget !== undefined
       const actual = fromPalette ? explicitTarget : getActiveTargetTask()
-      const hasSelection = selectedCount > 0
+      const hasSelection = selectedIds.size > 0
 
       switch (actionId) {
         case 'palette.open':
@@ -210,7 +211,12 @@ export function useKeyboardController({
           else if (actual) await onUpdateTask(actual.id, clearTaskSchedulePatch(actual)).catch(() => {})
           return
         case 'task.priorityCycle':
-          if (actual) {
+          if (hasSelection) {
+            const firstSelected = find([...selectedIds][0])
+            const basePriority = firstSelected?.priority ?? actual?.priority ?? 'normal'
+            const next = priorityCycle[(priorityCycle.indexOf(basePriority) + 1) % priorityCycle.length]
+            await handleBulkAction('set_priority', { priority: next }, undefined, activePane).catch(() => {})
+          } else if (actual) {
             const next = priorityCycle[(priorityCycle.indexOf(actual.priority) + 1) % priorityCycle.length]
             await onUpdateTask(actual.id, { priority: next }).catch(() => {})
           }
@@ -219,11 +225,11 @@ export function useKeyboardController({
           if (actual) setOverlay(actual.id)
           return
         case 'task.duplicate':
-          if (hasSelection) await handleBulkAction('duplicate').catch(() => {})
-          else if (actual) await handleBulkAction('duplicate', {}, [actual.id]).catch(() => {})
+          if (hasSelection) await handleBulkAction('duplicate', {}, undefined, activePane).catch(() => {})
+          else if (actual) await handleBulkAction('duplicate', {}, [actual.id], activePane).catch(() => {})
           return
         case 'task.delete':
-          if (hasSelection) await handleBulkAction('delete').catch(() => {})
+          if (hasSelection) await handleBulkAction('delete', {}, undefined, activePane).catch(() => {})
           else if (actual) await onDeleteTask(actual.id).catch(() => {})
           return
         case 'task.moveUp':
@@ -233,13 +239,13 @@ export function useKeyboardController({
           if (actual) await reorderFocusedTask(actual, 1).catch(() => {})
           return
         case 'selection.toggle':
-          if (actual) toggleSelectTask(actual.id)
+          if (actual) toggleSelectTask(actual.id, activePane)
           return
         case 'selection.all':
           selectAllVisible(activePane)
           return
         case 'selection.clear':
-          clearSelection()
+          clearSelection(activePane)
           return
         case 'nav.dashboard':
           openView('dashboard')
@@ -321,7 +327,8 @@ export function useKeyboardController({
     },
     [
       getActiveTargetTask,
-      selectedCount,
+      selectedIds,
+      find,
       openPalette,
       setOverlay,
       undoLast,
@@ -413,10 +420,10 @@ export function useKeyboardController({
 
         // Preserve native button/link Space & Enter activation
         if ((chord === 'Space' || chord === 'Enter') && target?.closest('button,a')) return
-        if (actionId === 'selection.clear' && selectedCount === 0) return
+        if (actionId === 'selection.clear' && selectedIds.size === 0) return
 
         // Avoid blocking default keys if a task-scoped shortcut has no target in the active pane
-        if (taskScopedActions.has(actionId) && !getActiveTargetTask() && selectedCount === 0) return
+        if (taskScopedActions.has(actionId) && !getActiveTargetTask() && selectedIds.size === 0) return
 
         event.preventDefault()
         void executeAction(actionId)

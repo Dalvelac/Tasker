@@ -177,6 +177,125 @@ test('partially successful bulk update reports failures clearly, retains retryab
   assert.equal(revertedA.priority, 'normal')
 })
 
+test('split-pane selections are isolated per pane across actions, profiles, and pane view changes', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const leftTask = await api(page, 'tasks', 'POST', { title: 'Primary selected task', date: '2031-02-02' })
+  await page.reload()
+  await card(page, leftTask.id).waitFor()
+
+  // Split with empty Overdue secondary pane; select task in primary pane
+  await page.keyboard.press('Alt+v')
+  await page.getByLabel('Secondary pane view').selectOption('overdue')
+  await page.locator('[data-pane="secondary"]').getByRole('heading', { name: 'Recovery queue' }).waitFor()
+  assert.equal(await page.locator('[data-pane="secondary"] [data-task-id]').count(), 0)
+  const leftCard = page.locator('[data-pane="primary"] [data-task-id="' + leftTask.id + '"]')
+  await leftCard.getByRole('checkbox').check()
+  await leftCard.focus()
+
+  // Switch focus to empty secondary pane
+  await page.keyboard.press(']')
+  await page.locator('[data-pane="secondary"].is-active-pane').waitFor()
+  assert.equal(
+    await page.evaluate(() => document.activeElement?.closest('[data-pane]')?.dataset.pane),
+    'secondary',
+  )
+
+  // None of Space, Delete, duplicate (Shift+D), schedule (t/m/Shift+U), priority (p), or Select All (Shift+A)
+  // may act on the inactive primary pane's selection.
+  const bulkWrites = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/api/tasks/bulk')) bulkWrites.push(req.postDataJSON())
+  })
+  for (const key of ['Space', 'Delete', 'Shift+D', 't', 'm', 'Shift+U', 'p', 'Shift+A']) {
+    await page.keyboard.press(key)
+  }
+  await page.waitForLoadState('networkidle')
+  const untouched = await api(page, 'tasks/' + leftTask.id)
+  assert.deepEqual(
+    { status: untouched.status, date: untouched.date, priority: untouched.priority, bulkWrites },
+    { status: 'pending', date: '2031-02-02', priority: 'normal', bulkWrites: [] },
+  )
+
+  // Command palette in empty secondary pane must report 0 selected (never primary's selection)
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: 'Command palette' })
+  await palette.waitFor()
+  assert.equal(await palette.getByText(/1 selected/i).count(), 0)
+  await page.keyboard.press('Escape')
+  await palette.waitFor({ state: 'hidden' })
+
+  // Switching back to primary restores primary's selection; secondary pane view keeps independent checkboxes
+  await page.keyboard.press('[')
+  await page.locator('[data-pane="primary"].is-active-pane').waitFor()
+  assert.equal(await leftCard.getByRole('checkbox').isChecked(), true)
+  await page.getByLabel('Secondary pane view').selectOption('inbox')
+  const rightCard = page.locator('[data-pane="secondary"] [data-task-id="' + leftTask.id + '"]')
+  await rightCard.waitFor()
+  assert.equal(await rightCard.getByRole('checkbox').isChecked(), false)
+
+  // Selecting in secondary pane then closing split clears secondary selection cleanly without harming primary
+  await rightCard.getByRole('checkbox').check()
+  assert.equal(await rightCard.getByRole('checkbox').isChecked(), true)
+  await page.getByRole('button', { name: 'Close split pane' }).click()
+  await page.locator('[data-pane="primary"] [data-task-id="' + leftTask.id + '"]').waitFor()
+  assert.equal(await leftCard.getByRole('checkbox').isChecked(), true)
+})
+
+test('bulk delete, duplicate, and complete-failure 409 conflicts refresh stale titles and prune 404 items before retry', async (t) => {
+  const page = await visit(t, '#/inbox')
+  const first = await api(page, 'tasks', 'POST', { title: 'Delete clean item' })
+  const stale = await api(page, 'tasks', 'POST', { title: 'Stale before delete' })
+  const dupClean = await api(page, 'tasks', 'POST', { title: 'Duplicate clean item' })
+  const dupStale = await api(page, 'tasks', 'POST', { title: 'Stale before duplicate' })
+  const gone = await api(page, 'tasks', 'POST', { title: 'Will disappear' })
+  await page.reload()
+
+  // 1. Partial bulk delete: stale item gets 409, must refresh its new title & stay checked for explicit retry
+  await card(page, first.id).getByRole('checkbox').check()
+  await card(page, stale.id).getByRole('checkbox').check()
+  await api(page, 'tasks/' + stale.id, 'PATCH', { title: 'Updated in another tab' })
+  const delRes = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
+  page.once('dialog', (dialog) => dialog.accept())
+  await page.getByRole('region', { name: 'Bulk task actions' }).getByRole('button', { name: 'Delete' }).click()
+  const delBody = (await (await delRes).json()).data
+  assert.deepEqual(delBody.ids, [first.id])
+  assert.equal(delBody.errors[0].status, 409)
+  await page.waitForLoadState('networkidle')
+  assert.equal(await card(page, stale.id).getByRole('checkbox').isChecked(), true)
+  assert.equal(await card(page, stale.id).getByRole('link').first().textContent(), 'Updated in another tab')
+  // Undo receipt for succeeded deletion is preserved
+  await page.getByRole('button', { name: /Undo delete 1 task/ }).waitFor()
+
+  // Clear selection before testing partial bulk duplicate
+  await page.keyboard.press('Escape')
+
+  // 2. Partial bulk duplicate: stale item gets 409, must refresh its new title
+  await card(page, dupClean.id).getByRole('checkbox').check()
+  await card(page, dupStale.id).getByRole('checkbox').check()
+  await api(page, 'tasks/' + dupStale.id, 'PATCH', { title: 'Edited before duplicate' })
+  const dupRes = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
+  await page.getByRole('region', { name: 'Bulk task actions' }).getByRole('button', { name: 'Duplicate' }).click()
+  const dupBody = (await (await dupRes).json()).data
+  assert.deepEqual(dupBody.ids, [dupClean.id])
+  assert.equal(dupBody.errors[0].status, 409)
+  await page.waitForLoadState('networkidle')
+  assert.equal(await card(page, dupStale.id).getByRole('checkbox').isChecked(), true)
+  assert.equal(await card(page, dupStale.id).getByRole('link').first().textContent(), 'Edited before duplicate')
+
+  // 3. Complete bulk failure (404 + 409, 0 succeeded): removes 404 from cache & selection, refreshes 409 title
+  await card(page, gone.id).getByRole('checkbox').check()
+  await api(page, 'tasks/' + gone.id, 'DELETE')
+  await api(page, 'tasks/' + dupStale.id, 'PATCH', { title: 'Refreshed after full failure' })
+  const fullFailRes = page.waitForResponse((r) => r.url().endsWith('/api/tasks/bulk'))
+  await page.getByRole('region', { name: 'Bulk task actions' }).getByRole('button', { name: 'Complete' }).click()
+  assert.equal((await fullFailRes).status(), 409)
+  await card(page, gone.id).waitFor({ state: 'detached' })
+  await card(page, dupStale.id).getByRole('link', { name: 'Refreshed after full failure' }).waitFor()
+  assert.equal(await card(page, gone.id).count(), 0)
+  assert.equal(await card(page, dupStale.id).getByRole('checkbox').isChecked(), true)
+  assert.equal(await card(page, dupStale.id).getByRole('link').first().textContent(), 'Refreshed after full failure')
+})
+
 test('vault import detects case-colliding filenames before writing and Keep both saves both bodies', async (t) => {
   const page = await visit(t, '#/obsidian')
   const vault = await api(page, 'sections', 'POST', { name: 'Two file test', is_vault: true })

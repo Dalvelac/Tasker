@@ -37,7 +37,7 @@ import { useKeyboardController } from './useKeyboardController'
 import { useTaskerConfig } from './useTaskerConfig'
 import { clearTaskSchedulePatch, useTaskMutations } from './useTaskMutations'
 import { useUndoStack } from './useUndoStack'
-import { useWorkspacePanes } from './useWorkspacePanes'
+import { useWorkspacePanes, type ActivePane } from './useWorkspacePanes'
 
 type Overlay = 'add' | 'search' | 'palette' | 'shortcuts' | number | null
 
@@ -120,9 +120,11 @@ export default function App() {
   }, [undoStack.remember])
 
   const bulk = useBulkSelection({
+    activePane: panes.activePane,
     find: mutations.find,
     run: mutations.run,
     rememberTokens: undoStack.rememberTokens,
+    mergeTasksIntoCache: mutations.mergeTasksIntoCache,
     syncTasksByIds: mutations.syncTasksByIds,
     removeTasksFromCache: mutations.removeTasksFromCache,
     refreshSections: mutations.sectionData.refresh,
@@ -133,6 +135,25 @@ export default function App() {
   useEffect(() => {
     removeSelectionRef.current = bulk.removeFromSelection
   }, [bulk.removeFromSelection])
+
+  const primaryRouteKey = `${view}:${params.get('id') ?? ''}`
+  const prevPrimaryRouteRef = useRef(primaryRouteKey)
+  const clearPaneSelection = bulk.clearSelection
+  useEffect(() => {
+    if (prevPrimaryRouteRef.current !== primaryRouteKey) {
+      prevPrimaryRouteRef.current = primaryRouteKey
+      clearPaneSelection('primary')
+    }
+  }, [primaryRouteKey, clearPaneSelection])
+
+  const secondaryRouteKey = `${config.workspace.splitEnabled ? '1' : '0'}:${config.workspace.secondaryView}:${config.workspace.secondaryParams}`
+  const prevSecondaryRouteRef = useRef(secondaryRouteKey)
+  useEffect(() => {
+    if (prevSecondaryRouteRef.current !== secondaryRouteKey) {
+      prevSecondaryRouteRef.current = secondaryRouteKey
+      clearPaneSelection('secondary')
+    }
+  }, [secondaryRouteKey, clearPaneSelection])
 
   const getTargetIdRef = useRef<() => number | null>(() => null)
   const openPalette = useCallback(() => {
@@ -150,7 +171,7 @@ export default function App() {
     setOverlay,
     listening,
     activePane: panes.activePane,
-    selectedCount: bulk.selectedIds.size,
+    selectedIds: bulk.selectedIds,
     find: mutations.find,
     openView,
     openPalette,
@@ -179,19 +200,19 @@ export default function App() {
 
   const eligible = tasks.filter((task) => isActionable(task, today) || task.status === 'done')
   const visible = showCompleted ? eligible : eligible.filter((task) => task.status !== 'done')
-  const common = {
-    ...actions,
-    sections,
-    tasks: visible,
-    selectedIds: bulk.selectedIds,
-    onToggleSelect: bulk.toggleSelectTask,
-  }
 
   const detail = Number(params.get('task'))
   const activeSectionId = view === 'section' ? Number(params.get('id')) || null : null
   const activeSmartId = view === 'smart' ? params.get('id') : null
 
-  function renderView(targetView: ViewId, viewParams: URLSearchParams) {
+  function renderView(targetView: ViewId, viewParams: URLSearchParams, pane: ActivePane) {
+    const common = {
+      ...actions,
+      sections,
+      tasks: visible,
+      selectedIds: bulk.getSelectedIds(pane),
+      onToggleSelect: (id: number) => bulk.toggleSelectTask(id, pane),
+    }
     if (targetView === 'focus') return <PomodoroView />
     if (targetView === 'shortcuts') {
       return (
@@ -400,7 +421,7 @@ export default function App() {
           onOpenPalette={openPalette}
           onOpenHelp={() => setOverlay('shortcuts')}
           onToggleSplit={() => void keyboard.executeAction('pane.toggleSplit')}
-          onClearSelection={bulk.clearSelection}
+          onClearSelection={() => bulk.clearSelection(panes.activePane)}
         />
       }
     >
@@ -460,9 +481,9 @@ export default function App() {
         activePane={panes.activePane}
         primaryLabel={primaryLabel}
         secondaryView={config.workspace.secondaryView}
-        primaryContent={renderView(view, params)}
+        primaryContent={renderView(view, params, 'primary')}
         secondaryContent={
-          config.workspace.splitEnabled ? renderView(config.workspace.secondaryView, secondaryParams) : null
+          config.workspace.splitEnabled ? renderView(config.workspace.secondaryView, secondaryParams, 'secondary') : null
         }
         onActivatePane={panes.setActivePane}
         onChangeSecondaryView={(secondaryView) => panes.changeSecondaryView(secondaryView)}
@@ -475,8 +496,8 @@ export default function App() {
         selectedTasks={tasks.filter((t) => bulk.selectedIds.has(t.id))}
         sections={sections}
         busy={bulk.bulkBusy}
-        onAction={(action, options) => bulk.handleBulkAction(action, options)}
-        onClear={bulk.clearSelection}
+        onAction={(action, options) => bulk.handleBulkAction(action, options, undefined, panes.activePane)}
+        onClear={() => bulk.clearSelection(panes.activePane)}
       />
 
       <WhichKeyPopup pending={keyboard.pendingSeq} candidates={keyboard.whichKeyCandidates} />

@@ -53,6 +53,7 @@ export type BulkTaskError = {
   error: string
   status?: number
   retryable?: boolean
+  current?: Task
 }
 
 export type BulkTaskResult = {

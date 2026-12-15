@@ -377,6 +377,7 @@ export function useTaskMutations({
     sections,
     find,
     run,
+    mergeTasksIntoCache,
     syncTasksByIds,
     removeTasksFromCache,
     refreshPlanner,

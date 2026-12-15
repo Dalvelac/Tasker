@@ -1,5 +1,6 @@
-import type { AppContext } from '../../_shared/db';
+import type { AppContext, D1Database } from '../../_shared/db';
 import { error, json, readJson } from '../../_shared/http';
+import { sectionFields, taskColumns, taskJoin } from '../../_shared/planner';
 import { changeTask, insertTask, readTask } from '../../_shared/taskWrites';
 import { isPriority, isStatus, optionalDate, optionalInteger } from '../../_shared/validation';
 
@@ -29,7 +30,16 @@ type BulkItemError = {
   error: string;
   status: number;
   retryable: boolean;
+  current?: Record<string, unknown>;
 };
+
+async function readTaskSummary(db: D1Database, id: number): Promise<Record<string, unknown> | undefined> {
+  const row = await db
+    .prepare(`SELECT ${taskColumns(true, false)},${sectionFields}${taskJoin} WHERE tasks.id=? AND tasks.deleted=0`)
+    .bind(id)
+    .first<Record<string, unknown>>();
+  return row ?? undefined;
+}
 
 const allowedActions = new Set<BulkAction>([
   'complete',
@@ -134,11 +144,13 @@ export async function onRequestPost(context: AppContext) {
       }
       const expectedRev = revisionsMap.get(id);
       if (expectedRev !== undefined && existing.revision !== expectedRev) {
+        const current = await readTaskSummary(context.env.DB, id);
         errors.push({
           id,
           error: 'This item changed. Reopen it to review the latest version.',
           status: 409,
           retryable: true,
+          ...(current ? { current } : {}),
         });
         continue;
       }
@@ -199,11 +211,13 @@ export async function onRequestPost(context: AppContext) {
       if (payload.data?.undoToken) undoTokens.push(payload.data.undoToken);
       if (payload.data?.id) createdIds.push(payload.data.id);
     } else {
+      const current = response.status === 409 ? await readTaskSummary(context.env.DB, id) : undefined;
       errors.push({
         id,
         error: payload.error ?? 'Failed to update task',
         status: response.status,
         retryable: response.status !== 404,
+        ...(current ? { current } : {}),
       });
     }
   }
