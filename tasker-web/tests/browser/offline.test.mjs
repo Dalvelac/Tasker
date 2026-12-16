@@ -70,3 +70,13 @@ test('retrying an offline creation after a lost response does not duplicate it',
   await dialog.getByText('Offline tasks · 0 queued',{exact:true}).waitFor()
   assert.equal((await api(page,'tasks?kind=planner')).length,1)
 })
+
+test('corrupted local offline storage alerts immediately without overwriting browser data', async t => {
+  const page = await visit(t, '#/today')
+  await page.evaluate(() => {
+    localStorage.setItem('tasker.offline.v1', '{broken-json')
+  })
+  await page.reload()
+  await page.getByText(/Cannot read the local queue\. Preserve browser storage\./).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), '{broken-json')
+})

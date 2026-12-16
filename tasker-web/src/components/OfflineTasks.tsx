@@ -7,8 +7,12 @@ import {
 } from '../features/offline/device'
 import { Dialog } from './Dialog'
 
-function initialDevice() {
-  try { return readDevice() } catch { return null }
+function loadInitialDevice(): { device: Device | null; error: string } {
+  try {
+    return { device: readDevice(), error: '' }
+  } catch {
+    return { device: null, error: 'Cannot read the local queue. Preserve browser storage.' }
+  }
 }
 
 function OfflineRow({ row, change, device, run, busy, refresh }: {
@@ -50,13 +54,14 @@ function OfflineRow({ row, change, device, run, busy, refresh }: {
 }
 
 export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; settings: boolean; refresh: () => Promise<void> }) {
-  const [device,setDevice] = useState<Device | null>(initialDevice)
+  const [initial] = useState(loadInitialDevice)
+  const [device,setDevice] = useState<Device | null>(initial.device)
   const [available,setAvailable] = useState(false)
   const [online,setOnline] = useState(navigator.onLine)
   const [opened,setOpened] = useState(!navigator.onLine)
   const [title,setTitle] = useState('')
   const [busy,setBusy] = useState(false)
-  const [error,setError] = useState('')
+  const [error,setError] = useState(initial.error)
   const conflicts = device?.queue.filter(c => c.conflict).length ?? 0
 
   async function run(action: () => Promise<void>) {
@@ -117,13 +122,16 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
     return () => clearTimeout(timer)
   }, [tasks, workspace, online, opened])
 
-  if (!device) return settings && available ? <>
-    <button className="button" disabled={busy} onClick={() => {
-      if (window.confirm('Store up to 250 active task titles and pending edits in this browser? Only enable this on a private device.'))
-        void run(enableDevice)
-    }}>Enable offline tasks</button>
-    {error && <span role="alert">{error}</span>}
-  </> : null
+  if (!device) {
+    if (!settings || !available) return error ? <span role="alert">{error}</span> : null
+    return <>
+      <button className="button" disabled={busy} onClick={() => {
+        if (window.confirm('Store up to 250 active task titles and pending edits in this browser? Only enable this on a private device.'))
+          void run(enableDevice)
+      }}>Enable offline tasks</button>
+      {error && <span role="alert">{error}</span>}
+    </>
+  }
 
   const pending = new Set(device.queue.map(c => c.base?.id))
   const summary = (online ? 'Offline tasks' : 'Offline') + ' · ' + device.queue.length + ' queued' +
