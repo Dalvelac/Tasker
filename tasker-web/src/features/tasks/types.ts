@@ -80,6 +80,7 @@ export type TaskFilters = {
   date?: string
   from?: string
   to?: string
+  includeSpillover?: boolean
   inbox?: boolean
   unscheduled?: boolean
   includeDone?: boolean

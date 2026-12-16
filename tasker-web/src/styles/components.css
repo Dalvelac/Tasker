@@ -1612,11 +1612,18 @@ kbd {
 }
 
 .mini-task {
+  flex-wrap: wrap;
   justify-content: space-between;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--surface-panel);
   padding: 8px;
+}
+
+.mini-task > a {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .mini-task.is-time-block {
@@ -1634,11 +1641,14 @@ kbd {
 }
 
 .mini-task em {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  margin-left: auto;
   color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   font-style: normal;
+  text-align: right;
+  overflow-wrap: anywhere;
 }
 
 @media (max-width: 720px) {

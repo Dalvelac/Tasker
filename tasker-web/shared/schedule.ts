@@ -11,8 +11,22 @@ export type TimedTaskLike = {
   kind?: string
 }
 
+export type DaySpan = {
+  start: number
+  end: number
+  startsBeforeDay: boolean
+  continuesAfterDay: boolean
+}
+
 export function clockMinutes(clock: string): number {
   return Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5))
+}
+
+export function formatMinuteClock(minutes: number): string {
+  const normalized = ((minutes % MINUTES_PER_DAY) + MINUTES_PER_DAY) % MINUTES_PER_DAY
+  const hh = String(Math.floor(normalized / 60)).padStart(2, '0')
+  const mm = String(normalized % 60).padStart(2, '0')
+  return `${hh}:${mm}`
 }
 
 /** Exact Gregorian calendar day index (pure wall-clock date, immune to local timezone/DST shifts). */
@@ -47,16 +61,15 @@ export function effectiveTaskDurationMinutes(
 }
 
 /**
- * Half-open [start, end) minute interval occupied by `task` on calendar `date`,
- * clipped to [0, 1440). Includes overnight and multi-day tasks starting on earlier dates.
+ * Clipped half-open [start, end) minute span for a timed task on calendar `date`,
+ * independent of task completion/cancellation status (for calendar rendering).
  */
-export function taskIntervalOnDay(task: TimedTaskLike, date: string): { start: number; end: number } | null {
-  if (!task.date || task.status === 'cancelled' || task.status === 'done' || task.kind === 'note') return null
+export function timedTaskSpanOnDay(
+  task: Pick<TimedTaskLike, 'date' | 'start_time' | 'end_time' | 'duration_minutes' | 'is_all_day'>,
+  date: string,
+): DaySpan | null {
+  if (!task.date || task.is_all_day || !task.start_time) return null
   if (task.date > date) return null
-  if (task.is_all_day) {
-    return task.date === date ? { start: 0, end: MINUTES_PER_DAY } : null
-  }
-  if (!task.start_time) return null
   const dayOffset = calendarDayDiff(task.date, date)
   const relStart = dayOffset * MINUTES_PER_DAY + clockMinutes(task.start_time)
   const relEnd = relStart + effectiveTaskDurationMinutes(task)
@@ -64,5 +77,21 @@ export function taskIntervalOnDay(task: TimedTaskLike, date: string): { start: n
   return {
     start: Math.max(0, relStart),
     end: Math.min(MINUTES_PER_DAY, relEnd),
+    startsBeforeDay: relStart < 0,
+    continuesAfterDay: relEnd > MINUTES_PER_DAY,
   }
+}
+
+/**
+ * Half-open [start, end) minute interval occupied by an active `task` on calendar `date`,
+ * clipped to [0, 1440). Excludes completed, cancelled, and note records.
+ */
+export function taskIntervalOnDay(task: TimedTaskLike, date: string): { start: number; end: number } | null {
+  if (!task.date || task.status === 'cancelled' || task.status === 'done' || task.kind === 'note') return null
+  if (task.date > date) return null
+  if (task.is_all_day) {
+    return task.date === date ? { start: 0, end: MINUTES_PER_DAY } : null
+  }
+  const span = timedTaskSpanOnDay(task, date)
+  return span ? { start: span.start, end: span.end } : null
 }

@@ -4,6 +4,7 @@ import { activeSql, requestDay, sectionFields, taskColumns, taskJoin } from '../
 import { insertTask } from '../../_shared/taskWrites';
 import type { Input } from '../../_shared/taskModel';
 import { isPriority, isStatus, optionalDate, optionalInteger } from '../../_shared/validation';
+import { addCalendarDays, DEFAULT_TASK_DURATION_MINUTES, MINUTES_PER_DAY } from '../../../shared/schedule';
 
 const DEFAULT_UNBOUNDED_PLANNER_LIMIT = 250;
 const MAX_PAGE_LIMIT = 500;
@@ -95,6 +96,7 @@ export async function onRequestGet(context: AppContext) {
   }
 
   let hasDateBounds = false;
+  const includeSpillover = params.get('includeSpillover') === 'true';
   for (const [key, op] of [
     ['date', '='],
     ['from', '>='],
@@ -104,8 +106,28 @@ export async function onRequestGet(context: AppContext) {
     if (date === undefined) return error('Invalid date');
     if (date) {
       hasDateBounds = true;
-      filters.push('tasks.date' + op + '?');
-      values.push(date);
+      if (key === 'from' && includeSpillover) {
+        const prevFrom = addCalendarDays(date, -1);
+        const startMinSql =
+          'CAST(substr(tasks.start_time,1,2) AS INTEGER)*60+CAST(substr(tasks.start_time,4,2) AS INTEGER)';
+        const endMinSql =
+          'CAST(substr(tasks.end_time,1,2) AS INTEGER)*60+CAST(substr(tasks.end_time,4,2) AS INTEGER)';
+        const effDurSql = `CASE
+          WHEN tasks.end_time IS NOT NULL AND (${endMinSql}) > (${startMinSql}) THEN (${endMinSql}) - (${startMinSql})
+          WHEN tasks.duration_minutes IS NOT NULL AND tasks.duration_minutes > 0 THEN tasks.duration_minutes
+          ELSE ${DEFAULT_TASK_DURATION_MINUTES}
+        END`;
+        filters.push(
+          `(tasks.date>=? OR (tasks.date<? AND tasks.start_time IS NOT NULL AND tasks.is_all_day=0 AND (` +
+            `(tasks.date>=? AND (${startMinSql} + ${effDurSql}) > ${MINUTES_PER_DAY})` +
+            ` OR (tasks.duration_minutes > ${MINUTES_PER_DAY} AND (CAST(julianday(tasks.date) - julianday(?) AS INTEGER)*${MINUTES_PER_DAY} + ${startMinSql} + tasks.duration_minutes) > 0)` +
+          `)))`,
+        );
+        values.push(date, date, prevFrom, date);
+      } else {
+        filters.push('tasks.date' + op + '?');
+        values.push(date);
+      }
     }
   }
 

@@ -265,3 +265,133 @@ test('stale midnight suggestion is rejected and refreshed when an overnight task
   await page.getByRole('button', { name: 'Schedule Midnight deploy check at 01:00' }).waitFor()
   if (process.env.TASKER_SHOTS) await page.screenshot({ path: process.env.TASKER_SHOTS + '/overnight-stale-conflict.png' })
 })
+
+test('Calendar shows overnight carryover, per-day conflicts, pre-grid spillover, filters, original task link, and mobile layout', async t => {
+  const page = await visit(t, '#/calendar?date=2037-01-01', { viewport: { width: 1440, height: 960 } })
+  const train = await api(page, 'tasks', 'POST', {
+    title: 'Year end train',
+    date: '2036-12-31',
+    start_time: '23:30',
+    duration_minutes: 90,
+    priority: 'high',
+  })
+  await api(page, 'tasks', 'POST', {
+    title: 'Night transfer',
+    date: '2037-01-01',
+    start_time: '00:10',
+    end_time: '00:20',
+  })
+  await api(page, 'tasks', 'POST', {
+    title: 'Next morning',
+    date: '2037-01-01',
+    start_time: '01:00',
+    duration_minutes: 30,
+  })
+  // Historical completed task beginning BEFORE the visible January 2037 grid (starts 2036-12-28 23:30 90m -> spills into 2036-12-29)
+  await api(page, 'tasks', 'POST', {
+    title: 'Pre-grid completed spillover',
+    date: '2036-12-28',
+    start_time: '23:30',
+    duration_minutes: 90,
+    status: 'done',
+  })
+
+  await page.reload()
+  const cell = date => page.getByRole('button', { name: date, exact: true })
+  const jan1 = cell('2037-01-01')
+  const dec31 = cell('2036-12-31')
+  const dec29 = cell('2036-12-29')
+
+  await jan1.filter({ hasText: 'Year end train' }).waitFor()
+  await dec29.filter({ hasText: 'Pre-grid completed spillover' }).waitFor()
+
+  // Dec 31 must show Year end train (count 1) with NO Overlap badge because the overlap occurs exclusively on Jan 1.
+  const dec31Text = await dec31.innerText()
+  assert.match(dec31Text, /\b1\b/)
+  assert.match(dec31Text, /23:30 Year end train/)
+  assert.equal(dec31Text.includes('Overlap'), false, 'Dec 31 must not display Overlap when conflict is only on Jan 1')
+
+  // Jan 1 must include Year end train (count 3), show Overlap, and list all three tasks cleanly in clipped time order.
+  const jan1Text = await jan1.innerText()
+  assert.match(jan1Text, /\b3\b/)
+  assert.match(jan1Text, /Overlap/)
+  assert.match(jan1Text, /00:00 Year end train/)
+  assert.match(jan1Text, /00:10 Night transfer/)
+  assert.match(jan1Text, /01:00 Next morning/)
+
+  // Pre-grid completed spillover appears on 2036-12-29 without triggering Overlap.
+  const dec29Text = await dec29.innerText()
+  assert.match(dec29Text, /\b1\b/)
+  assert.equal(dec29Text.includes('Overlap'), false)
+
+  // Day summary for Jan 1 lists carried-over Year end train with accurate timing and Overlap markers.
+  const summary = page.locator('aside')
+  const trainRow = summary.locator('.mini-task').filter({ hasText: 'Year end train' })
+  await trainRow.waitFor()
+  assert.match(await trainRow.innerText(), /Overlap/)
+  assert.match(await trainRow.innerText(), /00:00–01:00 · From previous day/)
+
+  const transferRow = summary.locator('.mini-task').filter({ hasText: 'Night transfer' })
+  assert.match(await transferRow.innerText(), /Overlap/)
+  assert.match(await transferRow.innerText(), /00:10-00:20/)
+
+  const morningRow = summary.locator('.mini-task').filter({ hasText: 'Next morning' })
+  assert.equal((await morningRow.innerText()).includes('Overlap'), false)
+
+  if (process.env.TASKER_SHOTS) {
+    await page.screenshot({ path: process.env.TASKER_SHOTS + '/calendar-overnight-jan1.png' })
+  }
+
+  // Clicking the carried-over entry opens the exact original task (with its original 2036-12-31 date).
+  await trainRow.getByRole('link').click()
+  const detailDialog = page.getByRole('dialog', { name: 'Task details' })
+  await detailDialog.waitFor()
+  await detailDialog.getByText('Year end train').waitFor()
+  assert.equal(await detailDialog.getByLabel('Task date').inputValue(), '2036-12-31')
+  assert.match(page.url(), new RegExp(`task=${train.id}`))
+  await page.keyboard.press('Escape')
+  await detailDialog.waitFor({ state: 'hidden' })
+
+  // Selecting Dec 31 shows Continues tomorrow and NO Overlap in Day summary.
+  await dec31.click()
+  const dec31SummaryRow = summary.locator('.mini-task').filter({ hasText: 'Year end train' })
+  await dec31SummaryRow.waitFor()
+  assert.match(await dec31SummaryRow.innerText(), /23:30–00:00 · Continues tomorrow/)
+  assert.equal((await dec31SummaryRow.innerText()).includes('Overlap'), false)
+
+  if (process.env.TASKER_SHOTS) {
+    await page.screenshot({ path: process.env.TASKER_SHOTS + '/calendar-overnight-dec31.png' })
+  }
+
+  // Filtering by priority=high keeps Year end train on both days and preserves its Jan 1 conflict indicator.
+  await jan1.click()
+  await page.getByLabel('Filter by priority').selectOption('high')
+  assert.equal(await summary.locator('.mini-task').count(), 1)
+  assert.match(await summary.locator('.mini-task').first().innerText(), /Year end train/)
+  assert.match(await summary.locator('.mini-task').first().innerText(), /Overlap/)
+  await page.getByLabel('Filter by priority').selectOption('all')
+
+  // Filtering by status=done shows the historical pre-grid spillover on 2036-12-29 cleanly.
+  await page.getByLabel('Filter by status').selectOption('done')
+  await dec29.click()
+  assert.match(await summary.locator('.mini-task').first().innerText(), /Pre-grid completed spillover/)
+  assert.match(await summary.locator('.mini-task').first().innerText(), /00:00–01:00 · From previous day/)
+  await page.getByLabel('Filter by status').selectOption('all')
+
+  // Plan My Day agrees on Jan 1 conflicts.
+  await page.goto('/#/plan')
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill('2037-01-01')
+  await page.getByLabel('Work starts').fill('00:00')
+  await page.getByText(/Overlap · Year end train, Night transfer/).waitFor()
+
+  // Mobile layout (375px) renders Day summary with carried-over overnight task and zero horizontal overflow.
+  await page.setViewportSize({ width: 375, height: 812 })
+  await page.goto('/#/calendar?date=2037-01-01')
+  await summary.locator('.mini-task').filter({ hasText: '00:00–01:00 · From previous day' }).waitFor()
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+  assert.ok(overflow <= 0, `Expected zero horizontal overflow on 375px mobile calendar, got ${overflow}px`)
+  if (process.env.TASKER_SHOTS) {
+    await page.screenshot({ path: process.env.TASKER_SHOTS + '/calendar-overnight-mobile.png' })
+  }
+})

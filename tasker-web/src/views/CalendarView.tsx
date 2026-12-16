@@ -1,6 +1,6 @@
-import { commitments, conflicts } from '../features/calendar/schedule'
+import { buildCalendarDayMap } from '../features/calendar/schedule'
 import type { CalendarConnection } from '../features/calendar/useCalendar'
-import { eventTime, forDay } from '../features/calendar/google'
+import { eventTime } from '../features/calendar/google'
 import { effectiveStatus } from '../../shared/planner'
 import { viewUrl, followLink } from '../app/routes'
 import { useEffect, useMemo, useState } from 'react'
@@ -10,7 +10,6 @@ import { TaskForm } from '../components/TaskForm'
 import type { Section } from '../features/sections/types'
 import { listTasks } from '../features/tasks/api'
 import type { Task, TaskInput, TaskPriority, TaskStatus } from '../features/tasks/types'
-import { sortTasks } from '../features/tasks/utils'
 import { addDays, addMonths, formatDateKey, formatMonthLabel, getMonthCalendarDays, monthKey, todayKey } from '../lib/dates'
 
 type CalendarViewProps = {
@@ -42,11 +41,11 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
   const rangeTo = calendarDays[calendarDays.length - 1]?.key ?? `${month}-31`
   const rangeKey = `${rangeFrom}:${rangeTo}`
 
-  // Load bounded date-range tasks (including historical completed items) for the visible calendar grid.
+  // Load bounded date-range tasks (including historical completed items and spillovers into the visible grid).
   useEffect(() => {
     const controller = new AbortController()
     void listTasks(
-      { kind: 'planner', summary: true, includeDone: true, from: rangeFrom, to: rangeTo },
+      { kind: 'planner', summary: true, includeDone: true, from: rangeFrom, to: rangeTo, includeSpillover: true },
       controller.signal,
     )
       .then((rows) => {
@@ -68,16 +67,26 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
   }, [rangeState, rangeKey, tasks])
 
   const currentMonth = monthKey()
-  const visibleTasks = mergedTasks.filter((task) => {
-    if (!task.date) return false
-    if (sectionId !== null && (task.section_id ?? -1) !== sectionId) return false
-    if (status !== 'all' && effectiveStatus(task, todayKey()) !== status) return false
-    if (priority !== 'all' && task.priority !== priority) return false
-    return true
-  })
-  const overlapping = useMemo(() => new Set(calendarDays.flatMap(day =>
-    [...conflicts(commitments(mergedTasks, calendar.events, day.key))])), [calendarDays, mergedTasks, calendar.events])
-  const selectedTasks = selectedDate ? sortTasks(visibleTasks.filter((task) => task.date === selectedDate)) : []
+  const today = todayKey()
+  const visibleTasks = useMemo(
+    () =>
+      mergedTasks.filter((task) => {
+        if (!task.date) return false
+        if (sectionId !== null && (task.section_id ?? -1) !== sectionId) return false
+        if (status !== 'all' && effectiveStatus(task, today) !== status) return false
+        if (priority !== 'all' && task.priority !== priority) return false
+        return true
+      }),
+    [mergedTasks, sectionId, status, today, priority],
+  )
+  const calendarDayMap = useMemo(() => {
+    const keys = calendarDays.map((day) => day.key)
+    if (selectedDate && !keys.includes(selectedDate)) keys.push(selectedDate)
+    return buildCalendarDayMap(visibleTasks, mergedTasks, calendar.events, keys)
+  }, [calendarDays, selectedDate, visibleTasks, mergedTasks, calendar.events])
+  const selectedDayData = selectedDate ? calendarDayMap.get(selectedDate) : undefined
+  const selectedEntries = selectedDayData?.entries ?? []
+  const selectedEvents = selectedDayData?.events ?? []
 
   return (
     <section className="view">
@@ -161,8 +170,9 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
           </div>
           <div className="calendar-grid">
             {calendarDays.map((day) => {
-              const events = forDay(calendar.events, day.key)
-              const dayTasks = sortTasks(visibleTasks.filter((task) => task.date === day.key))
+              const dayData = calendarDayMap.get(day.key)
+              const events = dayData?.events ?? []
+              const dayEntries = dayData?.entries ?? []
 
               return (
                 <button
@@ -187,24 +197,25 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
                   type="button"
                 >
                   <span className="calendar-day__number">{day.day}</span>
-                  <span className="calendar-day__count">{dayTasks.length + events.length}</span>
+                  <span className="calendar-day__count">{dayEntries.length + events.length}</span>
                   <span className="calendar-day__tasks">
-                    {dayTasks.some(t => overlapping.has(t.id)) && <span className="calendar-conflict">Overlap</span>}
-                    {events.slice(0, dayTasks.length ? 2 : 3).map(e => <span className="calendar-task" key={e.id} title={e.title}>
+                    {dayData?.hasVisibleConflict && <span className="calendar-conflict">Overlap</span>}
+                    {events.slice(0, dayEntries.length ? 2 : 3).map(e => <span className="calendar-task" key={e.id} title={e.title}>
                       <span style={{ background: 'var(--accent)' }} />{eventTime(e, day.key)} {e.title}
                     </span>)}
-                    {dayTasks.slice(0, 3 - Math.min(events.length, 2)).map((task) => (
+                    {dayEntries.slice(0, 3 - Math.min(events.length, 2)).map((entry) => (
                       <span
-                        className={`calendar-task ${task.type === 'time_block' ? 'is-time-block' : ''}`}
-                        key={task.id}
+                        className={`calendar-task ${entry.task.type === 'time_block' ? 'is-time-block' : ''}`}
+                        key={entry.task.id}
+                        title={entry.isCarryover ? `${entry.task.title} (${entry.summaryTimeLabel})` : entry.task.title}
                       >
-                        <span style={{ background: task.section_color ?? '#9CA3AF' }} />
-                        {task.type === 'time_block' ? 'block ' : ''}
-                        {task.start_time ? `${task.start_time} ` : ''}
-                        {task.title}
+                        <span style={{ background: entry.task.section_color ?? '#9CA3AF' }} />
+                        {entry.task.type === 'time_block' ? 'block ' : ''}
+                        {entry.cellTimeLabel ? `${entry.cellTimeLabel} ` : ''}
+                        {entry.task.title}
                       </span>
                     ))}
-                    {events.length + dayTasks.length > 3 && <span className="calendar-more">+{events.length + dayTasks.length - 3} more</span>}
+                    {events.length + dayEntries.length > 3 && <span className="calendar-more">+{events.length + dayEntries.length - 3} more</span>}
                   </span>
                 </button>
               )
@@ -232,29 +243,28 @@ export function CalendarView({ calendar, params, onFilter, sections, tasks, onCr
             Day summary
           </h3>
           <div className="task-list">
-            {selectedDate && forDay(calendar.events, selectedDate).map(e => <div className="mini-task" key={e.id}>
+            {selectedDate && selectedEvents.map(e => <div className="mini-task" key={e.id}>
               <span style={{ background: 'var(--accent)' }} /><strong>{e.title}</strong>
               <em>{eventTime(e, selectedDate)} · Google{e.busy ? '' : ' · free'}</em>
             </div>)}
-            {selectedTasks.length === 0 && (!selectedDate || !forDay(calendar.events, selectedDate).length) ? (
+            {selectedEntries.length === 0 && selectedEvents.length === 0 ? (
               <EmptyState title="No tasks" detail="This day has no visible tasks for the current filters." />
             ) : (
-              selectedTasks.map((task) => (
-                <div className={`mini-task ${task.type === 'time_block' ? 'is-time-block' : ''}`} key={task.id}>
-                  <span style={{ background: task.section_color ?? '#9CA3AF' }} />
+              selectedEntries.map((entry) => (
+                <div className={`mini-task ${entry.task.type === 'time_block' ? 'is-time-block' : ''}`} key={entry.task.id}>
+                  <span style={{ background: entry.task.section_color ?? '#9CA3AF' }} />
                   <a
-                    href={viewUrl('calendar', { date: selectedDate, task: task.id })}
+                    href={viewUrl('calendar', { date: selectedDate, task: entry.task.id })}
                     onClick={(event) =>
-                      followLink(event, viewUrl('calendar', { date: selectedDate, task: task.id }))
+                      followLink(event, viewUrl('calendar', { date: selectedDate, task: entry.task.id }))
                     }
                   >
-                    {task.title}
-                    {overlapping.has(task.id) && <span className="calendar-conflict"> · Overlap</span>}
+                    {entry.task.title}
+                    {entry.hasConflict && <span className="calendar-conflict"> · Overlap</span>}
                   </a>
                   <em>
-                    {task.type === 'time_block' ? 'block ' : ''}
-                    {task.start_time ?? 'no time'}
-                    {task.end_time ? `-${task.end_time}` : ''}
+                    {entry.task.type === 'time_block' ? 'block ' : ''}
+                    {entry.summaryTimeLabel}
                   </em>
                 </div>
               ))

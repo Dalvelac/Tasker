@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { commitments, conflicts, suggest } from '../src/features/calendar/schedule.ts'
+import { buildCalendarDayMap, commitments, conflicts, suggest } from '../src/features/calendar/schedule.ts'
 import type { Task } from '../src/features/tasks/types'
 
 const date = '2026-03-21'
@@ -126,4 +126,82 @@ test('overnight and multi-day tasks clip onto subsequent calendar days across mo
     task(404, { date: '2036-11-10', is_all_day: 1 }),
   ]
   assert.deepEqual(commitments(ignored, [], '2036-11-11'), [])
+})
+
+test('buildCalendarDayMap projects overnight & multi-day tasks onto occupied days with per-day conflict isolation', () => {
+  const train = task(1, { title: 'Year end train', date: '2036-12-31', start_time: '23:30', end_time: null, duration_minutes: 90, priority: 'high' })
+  const transfer = task(2, { title: 'Night transfer', date: '2037-01-01', start_time: '00:10', end_time: '00:20', duration_minutes: 10 })
+  const morning = task(3, { title: 'Next morning', date: '2037-01-01', start_time: '01:00', end_time: null, duration_minutes: 30 })
+  const exactMidnight = task(4, { title: 'Ends at midnight', date: '2036-12-31', start_time: '22:00', end_time: null, duration_minutes: 120 })
+  const untimed = task(5, { title: 'Loose task', date: '2036-12-31', start_time: null, end_time: null })
+  const allDay = task(6, { title: 'Holiday', date: '2037-01-02', is_all_day: 1 })
+
+  // 1. Conflict exclusively on the following day (Dec 31 has NO conflict; Jan 1 marks train & transfer, NOT adjacent morning)
+  const dayMap = buildCalendarDayMap(
+    [train, transfer, morning, exactMidnight, untimed, allDay],
+    [train, transfer, morning, exactMidnight, untimed, allDay],
+    [],
+    ['2036-12-31', '2037-01-01', '2037-01-02'],
+  )
+  const dec31 = dayMap.get('2036-12-31')!
+  const jan01 = dayMap.get('2037-01-01')!
+  const jan02 = dayMap.get('2037-01-02')!
+
+  // On Dec 31: exactMidnight [22:00, 00:00) overlaps train [23:30, 00:00) -> test clean non-overlapping Dec 31 separately below!
+  assert.deepEqual(dec31.entries.map(e => e.task.id), [4, 1, 5])
+  assert.equal(dec31.entries.find(e => e.task.id === 1)!.summaryTimeLabel, '23:30–00:00 · Continues tomorrow')
+  assert.equal(dec31.entries.find(e => e.task.id === 4)!.summaryTimeLabel, '22:00–00:00')
+  assert.equal(dec31.entries.find(e => e.task.id === 5)!.summaryTimeLabel, 'no time')
+  assert.equal(jan01.entries.some(e => e.task.id === 4), false, 'Task ending at midnight must not carry over to Jan 1')
+  assert.equal(jan01.entries.some(e => e.task.id === 5), false, 'Untimed task must not carry over to Jan 1')
+  assert.deepEqual(jan01.entries.map(e => [e.task.id, e.cellTimeLabel, e.hasConflict, e.summaryTimeLabel]), [
+    [1, '00:00', true, '00:00–01:00 · From previous day'],
+    [2, '00:10', true, '00:10-00:20'],
+    [3, '01:00', false, '01:00'],
+  ])
+  assert.equal(jan01.hasVisibleConflict, true)
+  assert.deepEqual(jan02.entries.map(e => [e.task.id, e.summaryTimeLabel]), [[6, 'all day']])
+
+  // 2. Conflict exclusively on following day: Dec 31 has ZERO overlap when train is alone on Dec 31
+  const nextDayOnly = buildCalendarDayMap([train, transfer, morning], [train, transfer, morning], [], ['2036-12-31', '2037-01-01'])
+  assert.equal(nextDayOnly.get('2036-12-31')!.hasVisibleConflict, false)
+  assert.equal(nextDayOnly.get('2036-12-31')!.conflictIds.size, 0)
+  assert.equal(nextDayOnly.get('2037-01-01')!.hasVisibleConflict, true)
+  assert.deepEqual([...nextDayOnly.get('2037-01-01')!.conflictIds].sort((a, b) => a - b), [1, 2])
+
+  // 3. Conflict exclusively on starting day: Dec 31 overlaps, Jan 1 does NOT
+  const dec31Overlap = task(7, { title: 'Late wrap', date: '2036-12-31', start_time: '23:40', end_time: '23:55', duration_minutes: 15 })
+  const startDayOnly = buildCalendarDayMap([train, dec31Overlap, morning], [train, dec31Overlap, morning], [], ['2036-12-31', '2037-01-01'])
+  assert.equal(startDayOnly.get('2036-12-31')!.hasVisibleConflict, true)
+  assert.deepEqual([...startDayOnly.get('2036-12-31')!.conflictIds].sort((a, b) => a - b), [1, 7])
+  assert.equal(startDayOnly.get('2037-01-01')!.hasVisibleConflict, false)
+  assert.equal(startDayOnly.get('2037-01-01')!.conflictIds.size, 0)
+
+  // 4. Conflicts on BOTH days (multiple simultaneous overnight tasks)
+  const train2 = task(8, { title: 'Sleeper bus', date: '2036-12-31', start_time: '23:45', end_time: null, duration_minutes: 105 })
+  const bothDays = buildCalendarDayMap([train, train2], [train, train2], [], ['2036-12-31', '2037-01-01'])
+  assert.deepEqual([...bothDays.get('2036-12-31')!.conflictIds].sort((a, b) => a - b), [1, 8])
+  assert.deepEqual([...bothDays.get('2037-01-01')!.conflictIds].sort((a, b) => a - b), [1, 8])
+
+  // 5. Multi-day commitment (48h spanning 3 days across leap-year boundary 2036-02-28 -> 02-29 -> 03-01)
+  const multiDay = task(9, { title: 'Migration cutover', date: '2036-02-28', start_time: '22:00', end_time: null, duration_minutes: 2880 })
+  const leapMap = buildCalendarDayMap([multiDay], [multiDay], [], ['2036-02-28', '2036-02-29', '2036-03-01', '2036-03-02'])
+  assert.equal(leapMap.get('2036-02-28')!.entries[0].summaryTimeLabel, '22:00–00:00 · Continues tomorrow')
+  assert.equal(leapMap.get('2036-02-29')!.entries[0].summaryTimeLabel, '00:00–00:00 · From previous day · Continues tomorrow')
+  assert.equal(leapMap.get('2036-03-01')!.entries[0].summaryTimeLabel, '00:00–22:00 · From previous day')
+  assert.equal(leapMap.get('2036-03-02')!.entries.length, 0)
+
+  // 6. Completed overnight task still renders visually on carryover day WITHOUT creating false conflicts
+  const doneTrain = task(10, { title: 'Finished train', date: '2036-04-30', start_time: '23:30', end_time: null, duration_minutes: 90, status: 'done' })
+  const mayTransfer = task(11, { title: 'May check', date: '2036-05-01', start_time: '00:15', end_time: '00:30' })
+  const monthEnd = buildCalendarDayMap([doneTrain, mayTransfer], [doneTrain, mayTransfer], [], ['2036-04-30', '2036-05-01'])
+  assert.equal(monthEnd.get('2036-05-01')!.entries.length, 2)
+  assert.equal(monthEnd.get('2036-05-01')!.hasVisibleConflict, false)
+
+  // 7. Filtered visibleTasks hides non-matching section while preserving real conflicts against unfiltered tasks
+  const filtered = buildCalendarDayMap([transfer], [train, transfer], [], ['2036-12-31', '2037-01-01'])
+  assert.equal(filtered.get('2036-12-31')!.entries.length, 0)
+  assert.equal(filtered.get('2036-12-31')!.hasVisibleConflict, false)
+  assert.equal(filtered.get('2037-01-01')!.entries.length, 1)
+  assert.equal(filtered.get('2037-01-01')!.entries[0].hasConflict, true)
 })

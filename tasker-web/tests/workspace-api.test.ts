@@ -890,6 +890,32 @@ test('planner list query bounds startup payload, supports date ranges, paginatio
   )
 })
 
+test('planner range query with includeSpillover=true includes overnight and multi-day spillovers cleanly', async (t) => {
+  const { db, env } = makeEnv(t)
+  db.exec(`
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('Prior overnight spillover', 'done', '2036-12-28', '23:30', 90);
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('Prior multi-day spillover', 'done', '2036-12-26', '12:00', 5760);
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('Prior exact midnight end', 'done', '2036-12-28', '23:00', 60);
+    INSERT INTO tasks(title, status, date, is_all_day) VALUES ('Prior all-day', 'done', '2036-12-28', 1);
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('Older finished multi-day', 'done', '2036-12-20', '12:00', 2880);
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('In-range task', 'pending', '2037-01-01', '09:00', 30);
+    INSERT INTO tasks(title, status, date, start_time, duration_minutes) VALUES ('After-range task', 'pending', '2037-02-15', '09:00', 30);
+  `)
+  const spilloverRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request(
+      'http://localhost/api/tasks?kind=planner&summary=true&includeDone=true&from=2036-12-29&to=2037-02-08&includeSpillover=true',
+    ),
+  })
+  assert.equal(spilloverRes.status, 200)
+  const spilloverTitles = ((await spilloverRes.json()) as { data: Array<{ title: string }> }).data.map((r) => r.title).sort()
+  assert.deepEqual(spilloverTitles, [
+    'In-range task',
+    'Prior multi-day spillover',
+    'Prior overnight spillover',
+  ])
+})
+
 test('merge identity treats distinct create_keys and mapped relationships as distinct records', async (t) => {
   const source = makeEnv(t)
   const local = makeEnv(t)
