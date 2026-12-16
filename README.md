@@ -673,7 +673,7 @@ Copy [.env.example](.env.example) to `.env` for optional Compose settings. Set `
 
 For local development use `npm run dev -- --port 5174 --api-port 8789` to avoid busy ports. The development script reads shell variables separately from Compose.
 
-Compose runs a containerized build with a persistent `tasker_data:/data` volume for local D1 state and `.dockerignore` exclusions for local databases, secrets, `.wrangler`, and build artifacts.
+Compose runs a containerized build (`node:22-slim` with `ca-certificates` for TLS verification) with a persistent `tasker_data:/data` volume for local D1 state and `.dockerignore` exclusions for local databases, secrets, `.wrangler`, and build artifacts. To run the automated disposable Compose smoke test (fresh `--no-cache` build, demo/non-demo startup, persistence across restart and recreate), run `npm run test:docker`.
 
 By default, `docker-compose.yml` binds strictly to localhost (`127.0.0.1:8788:8788`) so local deployments remain private without requiring external authentication services. Open `http://127.0.0.1:8788` on the host machine.
 

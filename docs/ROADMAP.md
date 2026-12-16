@@ -1,7 +1,7 @@
 # Tasker — Development Roadmap & Progress Tracker
 
-Last updated: 2026-12-15
-Release target: `v0.2.5` (follow-up stabilization release resolving all 8 independent re-audit findings from `5b51aef` while preserving all 12 `v0.2.4` audit fixes)
+Last updated: 2026-12-16
+Release target: `v0.3.0` pre-release stabilization (resolving all confirmed QA audit findings on `v0.3.0-beta.1` / `213f328`; version remains `0.3.0-beta.1` pending final follow-up audit and Docker-host verification)
 
 ## 1. Codebase Assessment & Stabilization Summary
 
