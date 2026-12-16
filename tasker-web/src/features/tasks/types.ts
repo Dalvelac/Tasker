@@ -47,6 +47,7 @@ export type TaskInput = {
   linked_note_id?: number | null
   create_only?: boolean
   preserveDeadline?: boolean
+  requireAvailable?: boolean
   expectedRevision?: number
   requestKey?: string
   title?: string

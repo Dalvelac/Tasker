@@ -161,3 +161,156 @@ test('undo restores pre-0007 task_changes receipts missing sort_order by default
   assert.equal(restored.title, 'Original pre-0007 title')
   assert.equal(restored.sort_order, 0)
 })
+
+test('requireAvailable atomically blocks competing suggestions, partial/nested overlaps and all-day tasks while allowing adjacent slots and manual overlaps', async (t) => {
+  const h = planner(t)
+  const date = '2038-02-11'
+  const create = async (body: object) => (await (await h.create(body)).json()).data as { id: number }
+
+  const candidateA = await create({ title: 'Candidate A', date: '2038-02-10', duration_minutes: 60 })
+  const candidateB = await create({ title: 'Candidate B', date: '2038-02-10', duration_minutes: 60 })
+
+  // Simultaneous acceptance of competing suggestions into the same slot: exactly one wins.
+  const [resA, resB] = await Promise.all([
+    h.patch(
+      candidateA.id,
+      { date, start_time: '09:00', end_time: '10:00', preserveDeadline: true, requireAvailable: true },
+      0,
+    ),
+    h.patch(
+      candidateB.id,
+      { date, start_time: '09:00', end_time: '10:00', preserveDeadline: true, requireAvailable: true },
+      0,
+    ),
+  ])
+  const statuses = [resA.status, resB.status].sort()
+  assert.deepEqual(statuses, [200, 409])
+  const winnerId = resA.status === 200 ? candidateA.id : candidateB.id
+  const loserId = resA.status === 200 ? candidateB.id : candidateA.id
+  const winnerBody = await (resA.status === 200 ? resA : resB).json()
+  const loserBody = await (resA.status === 200 ? resB : resA).json()
+  assert.equal(loserBody.code, 'SLOT_CONFLICT')
+  assert.equal(h.row(winnerId).start_time, '09:00')
+  assert.equal(h.row(winnerId).due_date, '2038-02-10')
+  assert.equal(h.row(loserId).start_time, null)
+  assert.equal(h.row(loserId).revision, 0)
+
+  // Partial and nested overlaps against winner (09:00-10:00) must all be rejected.
+  for (const [start_time, end_time] of [
+    ['08:30', '09:15'], // partial overlap at start
+    ['09:45', '10:30'], // partial overlap at end
+    ['09:15', '09:45'], // nested inside
+    ['08:30', '10:30'], // enclosing outer overlap
+  ]) {
+    const res = await h.patch(
+      loserId,
+      { date, start_time, end_time, preserveDeadline: true, requireAvailable: true },
+      0,
+    )
+    assert.equal(res.status, 409, `Expected overlap conflict for ${start_time}-${end_time}`)
+    assert.equal((await res.json()).code, 'SLOT_CONFLICT')
+  }
+
+  // Adjacent non-overlapping intervals before (08:00-09:00) and after (10:00-11:00) succeed.
+  const adjacentBefore = await create({ title: 'Before', date })
+  assert.equal(
+    (await h.patch(adjacentBefore.id, { date, start_time: '08:00', end_time: '09:00', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+  const adjacentAfter = await create({ title: 'After', date })
+  assert.equal(
+    (await h.patch(adjacentAfter.id, { date, start_time: '10:00', end_time: '11:00', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+
+  // Implicit 30-minute default duration when an existing commitment has start_time without end_time.
+  await create({ title: 'Quick check-in', date, start_time: '11:15' })
+  assert.equal(
+    (await h.patch(loserId, { date, start_time: '11:30', end_time: '12:00', requireAvailable: true }, 0)).status,
+    409,
+  )
+  assert.equal(
+    (await h.patch(loserId, { date, start_time: '11:45', end_time: '12:15', requireAvailable: true }, 0)).status,
+    200,
+  )
+
+  // Undo frees the winner's slot and restores its original date/deadline so another task can claim 09:00-10:00.
+  assert.equal((await h.undo(winnerBody.data.undoToken)).status, 200)
+  assert.equal(h.row(winnerId).start_time, null)
+  assert.equal(h.row(winnerId).date, '2038-02-10')
+  const replacement = await create({ title: 'Replacement', date })
+  assert.equal(
+    (await h.patch(replacement.id, { date, start_time: '09:00', end_time: '10:00', requireAvailable: true }, 0)).status,
+    200,
+  )
+
+  // Intentional manual scheduling without requireAvailable can still overlap.
+  const manualOverlap = await create({ title: 'Intentional overlap', date })
+  assert.equal(
+    (await h.patch(manualOverlap.id, { date, start_time: '09:15', end_time: '09:45' }, 0)).status,
+    200,
+  )
+
+  // Stale revision is rejected even when the slot is free.
+  const stale = await create({ title: 'Stale target', date })
+  assert.equal((await h.patch(stale.id, { title: 'Edited elsewhere' }, 0)).status, 200)
+  const staleRes = await h.patch(
+    stale.id,
+    { date, start_time: '13:00', end_time: '13:30', requireAvailable: true },
+    0,
+  )
+  assert.equal(staleRes.status, 409)
+  assert.equal(h.row(stale.id).start_time, null)
+
+  // All-day commitment blocks any suggested slot on that day.
+  const allDayDate = '2038-02-12'
+  await create({ title: 'Conference day', date: allDayDate, is_all_day: true })
+  const blocked = await create({ title: 'Cannot fit', date: allDayDate })
+  const allDayRes = await h.patch(
+    blocked.id,
+    { date: allDayDate, start_time: '14:00', end_time: '14:30', requireAvailable: true },
+    0,
+  )
+  assert.equal(allDayRes.status, 409)
+  assert.equal((await allDayRes.json()).code, 'SLOT_CONFLICT')
+})
+
+test('requireAvailable ignores deleted, completed, cancelled and note records and respects midnight/date boundaries', async (t) => {
+  const h = planner(t)
+  const date = '2038-02-15'
+  const nextDate = '2038-02-16'
+  const create = async (body: object) => (await (await h.create(body)).json()).data as { id: number }
+
+  const deletedTask = await create({ title: 'Deleted meeting', date, start_time: '09:00', end_time: '10:00' })
+  assert.equal((await h.remove(deletedTask.id)).status, 200)
+  await create({ title: 'Done meeting', date, start_time: '09:00', end_time: '10:00', status: 'done' })
+  await create({ title: 'Cancelled meeting', date, start_time: '09:00', end_time: '10:00', status: 'cancelled' })
+  await create({ title: 'Note entry', kind: 'note', source_path: 'Notes/Meeting.md', date, start_time: '09:00', end_time: '10:00' })
+
+  const candidate = await create({ title: 'Fits cleanly', date })
+  assert.equal(
+    (await h.patch(candidate.id, { date, start_time: '09:00', end_time: '10:00', requireAvailable: true }, 0)).status,
+    200,
+  )
+
+  // Midnight & date boundary checks:
+  // 23:45 with default 30m duration on day 1 blocks 23:30-23:55 on day 1, not 23:00-23:45 on day 1, and not 00:00-00:30 on day 2.
+  await create({ title: 'Late deploy', date, start_time: '23:45' })
+  const lateOverlap = await create({ title: 'Late overlap', date })
+  assert.equal(
+    (await h.patch(lateOverlap.id, { date, start_time: '23:30', end_time: '23:55', requireAvailable: true }, 0)).status,
+    409,
+  )
+  assert.equal(
+    (await h.patch(lateOverlap.id, { date, start_time: '23:00', end_time: '23:45', requireAvailable: true }, 0)).status,
+    200,
+  )
+  const nextDayEarly = await create({ title: 'Next day early', date: nextDate })
+  assert.equal(
+    (await h.patch(nextDayEarly.id, { date: nextDate, start_time: '00:00', end_time: '00:30', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+})

@@ -23,6 +23,7 @@ type PlanMyDayViewProps = {
   onDeleteTask: (id: number) => Promise<void>
   onToggleTask: (id: number) => Promise<void>
   onUpdateTask: (id: number, input: TaskInput) => Promise<void>
+  onRefresh?: () => Promise<void>
 }
 
 type CandidateGroupProps = {
@@ -141,7 +142,7 @@ function CandidateGroup({
   )
 }
 
-export function PlanMyDayView({ commitments, calendar, sections, tasks, onDeleteTask, onToggleTask, onUpdateTask }: PlanMyDayViewProps) {
+export function PlanMyDayView({ commitments, calendar, sections, tasks, onDeleteTask, onToggleTask, onUpdateTask, onRefresh }: PlanMyDayViewProps) {
   const today = todayKey()
   const [activeDropZone, setActiveDropZone] = useState<DropZone | null>(null)
   const candidates = getPlanCandidates(tasks, today)
@@ -259,7 +260,7 @@ export function PlanMyDayView({ commitments, calendar, sections, tasks, onDelete
         </div>
       </div>
 
-      <TimeSuggestions tasks={commitments} calendar={calendar} onUpdate={onUpdateTask} />
+      <TimeSuggestions tasks={commitments} calendar={calendar} onUpdate={onUpdateTask} onRefresh={onRefresh} />
       {move && (
         <Dialog label="Move timed work" onClose={() => setMove(null)}>
           {moveError && <p role="alert">{moveError}</p>}

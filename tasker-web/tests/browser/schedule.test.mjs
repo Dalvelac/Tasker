@@ -1,3 +1,6 @@
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { api, visit, until } from './fixtures.mjs'
@@ -21,4 +24,177 @@ test('Plan My Day avoids conflicts, accepts suggestions via Enter and undoes wit
   await page.getByText(/Scheduled Write agenda/).waitFor()
   await page.keyboard.press('Control+z')
   await until(() => api(page,'tasks/'+id), t => t.start_time === null && t.date === '2038-02-10')
+})
+
+test('Plan My Day rejects a slot that another client has since occupied', async t => {
+  const page = await visit(t, '#/plan')
+  const date = '2038-02-11'
+  const { id } = await api(page, 'tasks', 'POST', {
+    title: 'Release notes', date, priority: 'urgent', duration_minutes: 45,
+  })
+  await page.reload()
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill(date)
+  const slot = page.getByRole('button', { name: 'Schedule Release notes at 09:00' })
+  await slot.waitFor()
+  // This is a separate client write, after the first page calculated the suggestion.
+  await api(page, 'tasks', 'POST', {
+    title: 'Meeting booked elsewhere', date, start_time: '09:00', end_time: '10:00',
+  })
+  if (await slot.isVisible()) {
+    await slot.press('Enter')
+    await page.locator('.calendar-connect [role=status]').waitFor()
+    t.diagnostic(await page.locator('.calendar-connect [role=status]').innerText())
+  }
+  const task = await api(page, 'tasks/' + id)
+  assert.equal(task.start_time, null, 'The planner booked a stale suggestion on top of a meeting')
+  assert.equal(await slot.isVisible(), false, 'The occupied slot is still offered')
+})
+
+test('two concurrent browser sessions cannot double-book the same suggested slot', async t => {
+  const pageA = await visit(t, '#/plan')
+  const date = '2038-02-12'
+  const taskA = await api(pageA, 'tasks', 'POST', {
+    title: 'Draft RFC', date, priority: 'urgent', duration_minutes: 60,
+  })
+  const taskB = await api(pageA, 'tasks', 'POST', {
+    title: 'Prepare demo', date, priority: 'high', duration_minutes: 60,
+  })
+  const pageB = await visit(t, '#/plan')
+
+  for (const page of [pageA, pageB]) {
+    await page.reload()
+    await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+    await page.getByLabel('Planning date').fill(date)
+    await page.getByRole('button', { name: 'Schedule Draft RFC at 09:00' }).waitFor()
+  }
+
+  // Session B accepts the 09:00 slot first; Session A still shows the stale 09:00 button.
+  await pageB.getByRole('button', { name: 'Schedule Draft RFC at 09:00' }).click()
+  await pageB.getByText(/Scheduled Draft RFC/).waitFor()
+
+  // Session A attempts to book the stale suggestion — server rejects revision/slot conflict and refreshes.
+  await pageA.getByRole('button', { name: 'Schedule Draft RFC at 09:00' }).click()
+  await pageA.locator('.calendar-connect [role=status]').waitFor()
+  assert.equal(await pageA.getByRole('button', { name: 'Schedule Draft RFC at 09:00' }).isVisible(), false)
+  // After refresh, Session A now offers Prepare demo at 10:00 (after Draft RFC's 09:00-10:00 slot).
+  await pageA.getByRole('button', { name: 'Schedule Prepare demo at 10:00' }).waitFor()
+  assert.equal((await api(pageA, 'tasks/' + taskA.id)).start_time, '09:00')
+  assert.equal((await api(pageA, 'tasks/' + taskB.id)).start_time, null)
+})
+
+test('CLI scheduling while Plan My Day is open prevents double-booking and refreshes suggestions', async t => {
+  const page = await visit(t, '#/plan')
+  const date = '2038-02-13'
+  const planned = await api(page, 'tasks', 'POST', {
+    title: 'Ship patch', date, priority: 'urgent', duration_minutes: 45,
+  })
+  const other = await api(page, 'tasks', 'POST', {
+    title: 'External call', date, priority: 'normal',
+  })
+  await page.reload()
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill(date)
+  const slot = page.getByRole('button', { name: 'Schedule Ship patch at 09:00' })
+  await slot.waitFor()
+
+  // Schedule the other task via the real standalone CLI while the planner stays open.
+  const cli = fileURLToPath(new URL('../../../bin/tasker.mjs', import.meta.url))
+  const env = { ...process.env, TASKER_URL: new URL(page.url()).origin, TZ: 'UTC' }
+  await promisify(execFile)(process.execPath, [cli, 'schedule', String(other.id), date, '09:00', '10:00', '--json'], { env })
+
+  await slot.click()
+  const status = page.locator('.calendar-connect [role=status]')
+  await status.waitFor()
+  assert.match(await status.innerText(), /no longer available|conflicts with External call/i)
+  assert.equal(await slot.isVisible(), false)
+  await page.getByRole('button', { name: 'Schedule Ship patch at 10:00' }).waitFor()
+  assert.equal((await api(page, 'tasks/' + planned.id)).start_time, null)
+})
+
+test('changed working hours in storage invalidate stale suggestions before patching', async t => {
+  const page = await visit(t, '#/plan')
+  const date = '2038-02-14'
+  const { id } = await api(page, 'tasks', 'POST', {
+    title: 'Morning review', date, priority: 'urgent', duration_minutes: 30,
+  })
+  await page.reload()
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill(date)
+  const slot = page.getByRole('button', { name: 'Schedule Morning review at 09:00' })
+  await slot.waitFor()
+
+  // Simulate another tab updating working hours to start at 11:00.
+  await page.evaluate(() => {
+    localStorage.setItem('tasker.hours.v1', JSON.stringify({ from: '11:00', until: '17:00' }))
+  })
+  await slot.click()
+  const status = page.locator('.calendar-connect [role=status]')
+  await status.waitFor()
+  assert.match(await status.innerText(), /Availability changed/i)
+  assert.equal((await api(page, 'tasks/' + id)).start_time, null)
+  await page.getByRole('button', { name: 'Schedule Morning review at 11:00' }).waitFor()
+})
+
+test('external Google Calendar busy events block suggestions and keep read-only tab-local limits explicit', async t => {
+  const page = await visit(t, '#/calendar?date=2038-02-15')
+  const date = '2038-02-15'
+  const { id } = await api(page, 'tasks', 'POST', {
+    title: 'Write docs', date, priority: 'urgent', duration_minutes: 30,
+  })
+  await page.route('https://accounts.google.com/gsi/client', route => route.fulfill({
+    contentType: 'application/javascript',
+    body: `window.google={accounts:{oauth2:{initTokenClient(o){
+      return {requestAccessToken(){o.callback({access_token:'fixture-token',expires_in:3600})}}
+    }}}}`,
+  }))
+  await page.route('https://www.googleapis.com/**', async route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const headers = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': 'authorization' }
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers })
+    if (url.pathname.endsWith('calendarList')) {
+      return route.fulfill({ headers, json: { items: [{ id: 'primary', summary: 'Work', primary: true }] } })
+    }
+    return route.fulfill({
+      headers,
+      json: {
+        nextSyncToken: 'tok-1',
+        items: [
+          {
+            id: 'busy-1',
+            iCalUID: 'busy-1',
+            summary: 'Client sync',
+            start: { dateTime: `${date}T09:00:00Z` },
+            end: { dateTime: `${date}T10:30:00Z` },
+          },
+        ],
+      },
+    })
+  })
+  await page.route('**/?oauth*', async route => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      body: (await response.text()).replace('<head>', '<head><meta name="tasker-google-client-id" content="fixture">'),
+    })
+  })
+
+  await page.goto(`/?oauth=1#/calendar?date=${date}`)
+  await page.locator('.calendar-connect summary').click()
+  await page.getByRole('button', { name: 'Load Google sign-in', exact: true }).click()
+  await page.getByRole('button', { name: 'Connect Google', exact: true }).click()
+  await page.getByRole('button', { name: 'Sync this month', exact: true }).click()
+  await page.locator('.mini-task').filter({ hasText: 'Client sync' }).waitFor()
+
+  // Navigate in-app to Plan My Day (keeping in-memory Google Calendar connection)
+  await page.evaluate(() => { location.hash = '#/plan' })
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill(date)
+  await page.getByText(/read-only and checked in this tab only/i).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Schedule Write docs at 09:00' }).isVisible(), false)
+  const slot = page.getByRole('button', { name: 'Schedule Write docs at 10:30' })
+  await slot.waitFor()
+  await slot.click()
+  await until(() => api(page, 'tasks/' + id), row => row.start_time === '10:30' && row.end_time === '11:00')
 })

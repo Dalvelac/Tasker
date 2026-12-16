@@ -16,7 +16,7 @@ const localMinute = (stamp: string) => {
 export function commitments(tasks: Task[], events: Commitment[], date: string): Interval[] {
   const result: Interval[] = []
   for (const task of tasks) {
-    if (task.date !== date || task.status === 'cancelled' || task.kind === 'note') continue
+    if (task.date !== date || task.status === 'cancelled' || task.status === 'done' || task.kind === 'note') continue
     if (task.is_all_day) result.push({ task: task.id, start: 0, end: 1440 })
     else if (task.start_time) {
       const start = minutes(task.start_time)

@@ -27,3 +27,46 @@ test('all-day busy events block the day, transparent events do not, and prioriti
   assert.deepEqual(slots(true),[])
   assert.deepEqual(slots(false).map(s => s.task.id),[2,1])
 })
+
+test('completed, cancelled and note records do not block suggestions, while all-day tasks and midnight-crossing events do', () => {
+  const tasks = [
+    task(1, { start_time: '09:00', end_time: '10:00', status: 'done' }),
+    task(2, { start_time: '09:00', end_time: '10:00', status: 'cancelled' }),
+    task(3, { start_time: '09:00', end_time: '10:00', kind: 'note' }),
+    task(4, { priority: 'high', duration_minutes: 30 }),
+  ]
+  const busy = commitments(tasks, [], date)
+  assert.deepEqual(busy, [])
+  assert.deepEqual(
+    suggest(tasks, busy, date, '09:00', '10:00', 0).map((s) => [s.task.id, s.start, s.end]),
+    [[4, '09:00', '09:30']],
+  )
+
+  // All-day active task blocks the entire day
+  const allDayBusy = commitments([...tasks, task(5, { is_all_day: 1 })], [], date)
+  assert.deepEqual(suggest(tasks, allDayBusy, date, '09:00', '17:00', 0), [])
+
+  // Midnight-crossing external busy event blocks tail of day 1 and head of day 2
+  const overnight = {
+    id: 'night',
+    title: 'Maintenance window',
+    start: new Date('2026-03-21T23:00:00').toISOString(),
+    end: new Date('2026-03-22T01:00:00').toISOString(),
+    busy: true,
+    allDay: false,
+  }
+  const day1Tasks = [task(10, { date: '2026-03-21', duration_minutes: 30 })]
+  const day2Tasks = [task(11, { date: '2026-03-22', duration_minutes: 30 })]
+  assert.deepEqual(
+    suggest(day1Tasks, commitments(day1Tasks, [overnight], '2026-03-21'), '2026-03-21', '22:30', '23:59', 0).map(
+      (s) => [s.start, s.end],
+    ),
+    [['22:30', '23:00']],
+  )
+  assert.deepEqual(
+    suggest(day2Tasks, commitments(day2Tasks, [overnight], '2026-03-22'), '2026-03-22', '00:00', '02:00', 0).map(
+      (s) => [s.start, s.end],
+    ),
+    [['01:00', '01:30']],
+  )
+})

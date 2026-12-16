@@ -6,6 +6,7 @@ import type { SectionInput } from '../features/sections/types'
 import { getStatsOverview } from '../features/stats/api'
 import { createTask, deleteTask, listTasks, updateTask, type Mutation } from '../features/tasks/api'
 import type { Task, TaskInput } from '../features/tasks/types'
+import { ApiError } from '../lib/api'
 import { addDays, todayKey } from '../lib/dates'
 import { useResource } from '../lib/useResource'
 import type { ActivePane } from './useWorkspacePanes'
@@ -149,13 +150,15 @@ export function useTaskMutations({
   )
 
   const run = useCallback(
-    async <T,>(action: () => Promise<T>, refresh: () => Promise<unknown>) => {
+    async <T,>(action: () => Promise<T>, refresh: () => Promise<unknown>, silentConflict = false) => {
       let result: T
       setError(null)
       try {
         result = await action()
       } catch (cause) {
-        setError(cause instanceof Error ? cause.message : 'Could not save the change')
+        if (!(silentConflict && cause instanceof ApiError && (cause.status === 409 || cause.status === 404))) {
+          setError(cause instanceof Error ? cause.message : 'Could not save the change')
+        }
         throw cause
       }
       await refresh()
@@ -400,6 +403,7 @@ export function useTaskMutations({
               'edit ' + (record?.title ?? 'task'),
             ),
           () => refreshMutation(id, record, input),
+          input.requireAvailable === true,
         )
       },
     }),

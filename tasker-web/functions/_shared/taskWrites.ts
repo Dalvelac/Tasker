@@ -1,4 +1,4 @@
-import type { AppContext, D1Database } from './db';
+import type { AppContext, D1Database, D1Value } from './db';
 import { error, json } from './http';
 import { requestDay } from './planner';
 import { claimLegacyNotePath } from './notePaths';
@@ -13,6 +13,69 @@ import {
   type TaskRow,
   type TaskValues,
 } from './taskModel';
+
+type SlotConflictRow = {
+  id: number;
+  title: string;
+  date: string;
+  start_time: string | null;
+  end_time: string | null;
+  is_all_day: number;
+};
+
+const clockMinutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+
+const otherStartMinSql =
+  '(CAST(substr(other.start_time, 1, 2) AS INTEGER) * 60 + CAST(substr(other.start_time, 4, 2) AS INTEGER))';
+const otherEndRawMinSql =
+  '(CAST(substr(other.end_time, 1, 2) AS INTEGER) * 60 + CAST(substr(other.end_time, 4, 2) AS INTEGER))';
+const otherEndMinSql = `(CASE
+  WHEN other.end_time IS NOT NULL AND ${otherEndRawMinSql} > ${otherStartMinSql}
+  THEN ${otherEndRawMinSql}
+  ELSE ${otherStartMinSql} + CASE WHEN other.duration_minutes IS NOT NULL AND other.duration_minutes > 0 THEN other.duration_minutes ELSE 30 END
+END)`;
+
+// Matches schedule.ts commitments(): active tasks (not deleted, notes, done, or cancelled)
+// on the same calendar day whose all-day flag or [start, end) interval overlaps [startMin, endMin).
+const slotConflictWhere = `other.id != ?
+  AND other.deleted = 0
+  AND other.kind != 'note'
+  AND other.status NOT IN ('done', 'cancelled')
+  AND other.date = ?
+  AND (
+    other.is_all_day = 1
+    OR (other.start_time IS NOT NULL AND ${otherStartMinSql} < ? AND ${otherEndMinSql} > ?)
+  )`;
+
+async function findSlotConflicts(db: D1Database, args: D1Value[]) {
+  const { results } = await db
+    .prepare(
+      `SELECT other.id, other.title, other.date, other.start_time, other.end_time, other.is_all_day
+       FROM tasks other
+       WHERE ${slotConflictWhere}
+       ORDER BY other.is_all_day DESC, other.start_time ASC, other.id ASC
+       LIMIT 5`,
+    )
+    .bind(...args)
+    .all<SlotConflictRow>();
+  return results;
+}
+
+function slotConflictResponse(date: string, start: string, end: string, conflicts: SlotConflictRow[]) {
+  const names = conflicts
+    .slice(0, 2)
+    .map((row) => row.title)
+    .join(', ');
+  const more = conflicts.length > 2 ? ` (+${conflicts.length - 2} more)` : '';
+  return Response.json(
+    {
+      error: `That time slot (${date} ${start}–${end}) is no longer available${names ? ` — conflicts with ${names}${more}` : ''}. Review the refreshed suggestions.`,
+      code: 'SLOT_CONFLICT',
+      conflicts,
+    },
+    { status: 409 },
+  );
+}
 
 function writeFailure(cause: unknown): Response {
   const message = cause instanceof Error ? cause.message : String(cause);
@@ -136,9 +199,13 @@ export async function changeTask(
   if (expected !== null && expected !== String(old.revision))
     return error('This item changed. Reopen it to review the latest version.', 409);
   if (mode === 'toggle') input = { status: old.status === 'done' ? 'pending' : 'done' };
+  if ('requireAvailable' in input && typeof input.requireAvailable !== 'boolean')
+    return error('Invalid availability guard');
+  const requireAvailable = mode === 'patch' && input.requireAvailable === true;
   if (mode === 'patch' && !editableFields.some((field) => field in input))
     return error('No task fields to update');
   let next: TaskValues = old;
+  let slotConflict: { date: string; start: string; end: string; args: D1Value[] } | null = null;
   if (mode !== 'delete') {
     try {
       // Once the return day arrives, ordinary rescheduling should behave like any other pending task.
@@ -151,13 +218,38 @@ export async function changeTask(
     } catch (cause) {
       return error((cause as Error).message);
     }
-    if (valueFields.every((key) => next[key] === old[key])) return json({ ok: true });
+    if (requireAvailable) {
+      if (next.kind === 'note' || next.is_all_day || !next.date || !next.start_time || !next.end_time)
+        return error('Suggested slots require a date, start time and end time');
+      if (next.status === 'done' || next.status === 'cancelled')
+        return error('Completed or cancelled tasks cannot reserve a suggested slot', 409);
+      slotConflict = {
+        date: next.date,
+        start: next.start_time,
+        end: next.end_time,
+        args: [id, next.date, clockMinutes(next.end_time), clockMinutes(next.start_time)],
+      };
+    }
+    if (valueFields.every((key) => next[key] === old[key])) {
+      if (slotConflict) {
+        const existingConflicts = await findSlotConflicts(db, slotConflict.args);
+        if (existingConflicts.length > 0)
+          return slotConflictResponse(slotConflict.date, slotConflict.start, slotConflict.end, existingConflicts);
+      }
+      return json({ ok: true });
+    }
     const invalid = checkReturnDate(context.request, next, old) ?? (await validateReferences(db, next, old));
     if (invalid) return invalid;
   }
   const token = receipt?.token ?? crypto.randomUUID();
-  const guard = 'WHERE id=? AND revision=? AND deleted=0' + (receipt ? " AND created_at=? AND kind='task'" : '');
-  const current = receipt ? [id, old.revision, receipt.created] : [id, old.revision];
+  const guard =
+    'WHERE id=? AND revision=? AND deleted=0' +
+    (receipt ? " AND created_at=? AND kind='task'" : '') +
+    (slotConflict ? ` AND NOT EXISTS (SELECT 1 FROM tasks other WHERE ${slotConflictWhere})` : '');
+  const current: D1Value[] = [
+    ...(receipt ? [id, old.revision, receipt.created] : [id, old.revision]),
+    ...(slotConflict ? slotConflict.args : []),
+  ];
   const journal = db
     .prepare(`INSERT INTO task_changes(token,task_id,before_json) SELECT ?,id,${snapshotSql} FROM tasks ${guard}`)
     .bind(token, ...current);
@@ -209,6 +301,11 @@ export async function changeTask(
   try {
     const batch = await db.batch(statements);
     if (!batch[1].results.length) {
+      if (slotConflict) {
+        const conflicts = await findSlotConflicts(db, slotConflict.args);
+        if (conflicts.length > 0)
+          return slotConflictResponse(slotConflict.date, slotConflict.start, slotConflict.end, conflicts);
+      }
       if (
         expected === null &&
         mode === 'patch' &&

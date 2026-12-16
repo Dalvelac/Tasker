@@ -382,7 +382,7 @@ export default function App() {
           />
         )
       case 'plan':
-        return <PlanMyDayView {...common} commitments={tasks} calendar={calendar} />
+        return <PlanMyDayView {...common} commitments={tasks} calendar={calendar} onRefresh={mutations.refreshPlanner} />
       case 'planner':
         return (
           <StackedPlannerView
