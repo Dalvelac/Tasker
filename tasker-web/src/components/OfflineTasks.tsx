@@ -1,17 +1,18 @@
-import { useEffect, useEffectEvent, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useState } from 'react'
 import { apiRequest } from '../lib/api'
 import { plural } from '../lib/format'
 import {
-  disableDevice, enableDevice, observe, queueChange, readDevice, registerShell, resolveChange,
+  clearCorruptedDevice, CORRUPT_OFFLINE_STORAGE_MESSAGE, disableDevice, enableDevice, observe,
+  OfflineStorageError, queueChange, readDevice, readRawDevice, registerShell, resolveChange,
   synchronize, updateSnapshot, type Change, type Device, type Row,
 } from '../features/offline/device'
 import { Dialog } from './Dialog'
 
-function loadInitialDevice(): { device: Device | null; error: string } {
+function loadInitialDevice(): { device: Device | null; corrupted: boolean; error: string } {
   try {
-    return { device: readDevice(), error: '' }
+    return { device: readDevice(), corrupted: false, error: '' }
   } catch {
-    return { device: null, error: 'Cannot read the local queue. Preserve browser storage.' }
+    return { device: null, corrupted: true, error: CORRUPT_OFFLINE_STORAGE_MESSAGE }
   }
 }
 
@@ -23,10 +24,10 @@ function OfflineRow({ row, change, device, run, busy, refresh }: {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(title)
   const [original, setOriginal] = useState(row)
-  const save = (value:string, complete = false) => run(() => queueChange(device.workspace,value,editing ? original : row,change,complete))
-  const resolve = (copy:boolean) => run(async () => {
+  const save = (value: string, complete = false) => run(() => queueChange(device.workspace, value, editing ? original : row, change, complete))
+  const resolve = (copy: boolean) => run(async () => {
     if (!copy && !window.confirm('Discard this local change and keep the server version?')) return
-    await resolveChange(device.workspace,change!.key,copy)
+    await resolveChange(device.workspace, change!.key, copy)
     if (navigator.onLine) { await synchronize(); await refresh() }
   })
   return <div className="offline-row">
@@ -47,7 +48,7 @@ function OfflineRow({ row, change, device, run, busy, refresh }: {
         </div>
       </div> : !change?.sent && <div className="inline-actions">
         <button className="button" disabled={busy} onClick={() => { setEditing(true); setDraft(title); setOriginal(row) }}>Edit</button>
-        {!change?.done && <button className="button" disabled={busy} onClick={() => void save(title,true)}>Complete</button>}
+        {!change?.done && <button className="button" disabled={busy} onClick={() => void save(title, true)}>Complete</button>}
       </div>}
     </>}
   </div>
@@ -55,15 +56,22 @@ function OfflineRow({ row, change, device, run, busy, refresh }: {
 
 export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; settings: boolean; refresh: () => Promise<void> }) {
   const [initial] = useState(loadInitialDevice)
-  const [device,setDevice] = useState<Device | null>(initial.device)
-  const [available,setAvailable] = useState(false)
-  const [online,setOnline] = useState(navigator.onLine)
-  const [opened,setOpened] = useState(!navigator.onLine)
-  const [title,setTitle] = useState('')
-  const [busy,setBusy] = useState(false)
-  const [error,setError] = useState(initial.error)
+  const [device, setDevice] = useState<Device | null>(initial.device)
+  const [corrupted, setCorrupted] = useState(initial.corrupted)
+  const [available, setAvailable] = useState(false)
+  const [online, setOnline] = useState(navigator.onLine)
+  const [opened, setOpened] = useState(!navigator.onLine && Boolean(initial.device))
+  const [title, setTitle] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState(initial.error)
   const conflicts = device?.queue.filter(c => c.conflict).length ?? 0
 
+  const markCorrupted = useCallback((message = CORRUPT_OFFLINE_STORAGE_MESSAGE) => {
+    setDevice(null)
+    setOpened(false)
+    setCorrupted(true)
+    setError(message)
+  }, [])
   async function run(action: () => Promise<void>) {
     if (busy) return false
     setBusy(true)
@@ -72,55 +80,104 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
       await action()
       return true
     } catch (e) {
+      if (e instanceof OfflineStorageError) {
+        markCorrupted(e.message)
+        return false
+      }
       setError(e instanceof Error ? e.message : 'Could not save this change.')
       return false
     } finally { setBusy(false) }
   }
   async function sync() {
+    if (corrupted || !device) return
     await run(async () => { await synchronize(); await refresh() })
   }
+  function downloadRawBackup() {
+    let raw: string | null = null
+    try { raw = readRawDevice() } catch { /* storage blocked */ }
+    if (raw === null) return
+    const blob = new Blob([raw], { type: 'application/json' })
+    const url = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = `tasker-offline-raw-${new Date().toISOString().slice(0, 10)}.json`
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
+  async function handleClearCorrupted() {
+    if (busy || !corrupted) return
+    if (!window.confirm('Clear the unreadable offline copy from this browser? Download a raw backup first if you need to inspect pending edits.')) return
+    await run(async () => {
+      const removed = await clearCorruptedDevice()
+      if (removed) setCorrupted(false)
+    })
+  }
   const reconnect = useEffectEvent(() => {
-    if (device) void sync()
+    if (device && !corrupted) void sync()
   })
   const start = useEffectEvent(() => {
-    if (!device || !navigator.onLine) return
+    if (!device || corrupted || !navigator.onLine) return
     void registerShell().catch(() => setError('Could not update the offline shell.'))
     void sync()
+  })
+  const handleOffline = useEffectEvent(() => {
+    setOnline(false)
+    if (device && !corrupted) setOpened(true)
   })
   useEffect(() => {
     let active = true
     const off = observe(() => {
-      try { setDevice(readDevice()) } catch { setError('Cannot read the local queue. Preserve browser storage.') }
+      try {
+        const next = readDevice()
+        setDevice(next)
+        setCorrupted(false)
+        setError('')
+      } catch {
+        markCorrupted()
+      }
     })
-    function lost() { setOnline(false); setOpened(true) }
     function connected() { setOnline(true); reconnect() }
-    window.addEventListener('online',connected)
-    window.addEventListener('offline',lost)
+    window.addEventListener('online', connected)
+    window.addEventListener('offline', handleOffline)
     queueMicrotask(() => { if (active) start() })
     return () => {
       active = false
       off()
-      window.removeEventListener('online',connected)
-      window.removeEventListener('offline',lost)
+      window.removeEventListener('online', connected)
+      window.removeEventListener('offline', handleOffline)
     }
-  },[])
+  }, [markCorrupted])
   useEffect(() => {
-    if (!settings || device || !('serviceWorker' in navigator) || !navigator.locks || !import.meta.env.PROD) return
+    if (!settings || device || corrupted || !('serviceWorker' in navigator) || !navigator.locks || !import.meta.env.PROD) return
     let cancelled = false
-    void apiRequest<{workspace:string|null}>('/api/offline',{ cache:'no-store' }).then(data => {
+    void apiRequest<{ workspace: string | null }>('/api/offline', { cache: 'no-store' }).then(data => {
       if (!cancelled) setAvailable(!!data.workspace)
     }).catch(() => {})
     return () => { cancelled = true }
-  },[device, settings])
+  }, [device, corrupted, settings])
 
   const workspace = device?.workspace
   useEffect(() => {
-    if (!workspace || !online || opened) return
+    if (!workspace || corrupted || !online || opened) return
     const timer = window.setTimeout(() => {
-      void updateSnapshot().catch(() => setError('Could not refresh the offline copy.'))
+      void updateSnapshot().catch(e => {
+        if (e instanceof OfflineStorageError) {
+          markCorrupted(e.message)
+          return
+        }
+        setError('Could not refresh the offline copy.')
+      })
     }, 750)
     return () => clearTimeout(timer)
-  }, [tasks, workspace, online, opened])
+  }, [tasks, workspace, corrupted, online, opened, markCorrupted])
+
+  if (corrupted) {
+    return <>
+      <span role="alert">{error || CORRUPT_OFFLINE_STORAGE_MESSAGE}</span>
+      <button className="button" type="button" onClick={downloadRawBackup}>Download offline backup</button>
+      <button className="button" type="button" disabled={busy} onClick={() => void handleClearCorrupted()}>Clear corrupted copy</button>
+    </>
+  }
 
   if (!device) {
     if (!settings || !available) return error ? <span role="alert">{error}</span> : null
@@ -153,7 +210,7 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
       {error && <p role="alert">{error}</p>}
       <form className="layout-line" onSubmit={async e => {
         e.preventDefault()
-        if (await run(() => queueChange(device.workspace,title))) setTitle('')
+        if (await run(() => queueChange(device.workspace, title))) setTitle('')
       }}>
         <input data-initial-focus className="field" aria-label="Offline task title" maxLength={2000} value={title}
           disabled={busy} placeholder="New Inbox task" onChange={e => setTitle(e.target.value)} />

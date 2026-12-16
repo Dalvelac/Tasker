@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { visit, api, until } from './fixtures.mjs'
 
 test('private offline list survives reload, replays a queue and isolates a stale task for explicit resolution', async t => {
@@ -71,12 +72,244 @@ test('retrying an offline creation after a lost response does not duplicate it',
   assert.equal((await api(page,'tasks?kind=planner')).length,1)
 })
 
-test('corrupted local offline storage alerts immediately without overwriting browser data', async t => {
+test('corrupted local offline storage alerts immediately without crashing, syncing, or overwriting browser data', async t => {
   const page = await visit(t, '#/today')
-  await page.evaluate(() => {
-    localStorage.setItem('tasker.offline.v1', '{broken-json')
+  const validRow = {
+    id: 1,
+    revision: 1,
+    created_at: '2026-10-01 09:00:00',
+    title: 'Preserved task',
+    date: '2026-10-15',
+    priority: 'normal',
+  }
+  const validChange = {
+    key: '11111111-1111-4111-8111-111111111111',
+    title: 'Pending local draft',
+    base: validRow,
+  }
+  const payloads = [
+    { name: 'invalid JSON syntax', raw: '{broken-json' },
+    { name: 'null root value', raw: 'null' },
+    { name: 'invalid root object structure', raw: JSON.stringify({ workspace: '', rows: [], queue: [], updated: 1 }) },
+    { name: 'null queue entry mixed with valid pending change', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [validChange, null] }) },
+    { name: 'null cached row with unavailable snapshot refresh', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [null], queue: [] }), blockOfflineApi: true },
+    { name: 'invalid nested base record', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: { id: 'bad' } }] }) },
+    { name: 'invalid nested conflict record', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: validRow, conflict: { current: 42 } }] }) },
+    { name: 'invalid field types in row', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [{ ...validRow, priority: 'critical' }], queue: [] }) },
+  ]
+
+  const offlineRequests = []
+  await page.route('**/api/offline*', async route => {
+    offlineRequests.push({ method: route.request().method(), url: route.request().url() })
+    await route.continue()
   })
+
+  for (const scenario of payloads) {
+    offlineRequests.length = 0
+    if (scenario.blockOfflineApi) {
+      await page.route('**/api/offline*', route => {
+        offlineRequests.push({ method: route.request().method(), url: route.request().url() })
+        return route.abort()
+      })
+    }
+
+    await page.evaluate(raw => {
+      localStorage.setItem('tasker.offline.v1', raw)
+    }, scenario.raw)
+    await page.reload()
+
+    await page.getByRole('heading', { name: 'Today Command Center' }).waitFor()
+    await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+    await page.getByRole('button', { name: 'Download offline backup' }).waitFor()
+    await page.getByRole('button', { name: 'Clear corrupted copy' }).waitFor()
+
+    assert.equal(
+      await page.evaluate(() => localStorage.getItem('tasker.offline.v1')),
+      scenario.raw,
+      `Raw localStorage must remain unchanged for ${scenario.name}`,
+    )
+    assert.deepEqual(
+      offlineRequests,
+      [],
+      `Corrupted storage must not trigger /api/offline sync or snapshot requests (${scenario.name})`,
+    )
+
+    if (scenario.blockOfflineApi) {
+      await page.unroute('**/api/offline*')
+      await page.route('**/api/offline*', async route => {
+        offlineRequests.push({ method: route.request().method(), url: route.request().url() })
+        await route.continue()
+      })
+    }
+  }
+
+  // Unrelated application workflows remain usable while offline storage is corrupted.
+  await page.keyboard.press('c')
+  const quickAdd = page.getByRole('dialog', { name: 'Quick add task' })
+  await quickAdd.getByLabel('Title').fill('Normal task while offline queue corrupted')
+  await quickAdd.getByRole('button', { name: 'Add task' }).click()
+  await quickAdd.waitFor({ state: 'hidden' })
+  await page.goto('/#/inbox')
+  await page.getByRole('link', { name: 'Normal task while offline queue corrupted' }).waitFor()
+  await page.goto('/#/today')
+  await page.getByRole('heading', { name: 'Today Command Center' }).waitFor()
+
+  // Raw backup export preserves the exact stored bytes without modifying localStorage.
+  const expectedRaw = payloads[payloads.length - 1].raw
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download offline backup' }).click(),
+  ])
+  const downloadPath = await download.path()
+  assert.ok(downloadPath, 'Download path should exist for raw offline backup')
+  assert.equal(await readFile(downloadPath, 'utf8'), expectedRaw)
+
+  if (process.env.TASKER_SHOTS) {
+    await page.screenshot({ path: process.env.TASKER_SHOTS + '/offline-corrupted-today.png' })
+  }
+
+  // Settings must not expose "Enable offline tasks" while corrupted data exists, and clearing requires explicit confirmation.
+  await page.goto('/#/settings')
+  await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Enable offline tasks' }).count(), 0)
+
+  if (process.env.TASKER_SHOTS) {
+    await page.screenshot({ path: process.env.TASKER_SHOTS + '/offline-corrupted-settings.png' })
+  }
+
+  page.once('dialog', d => d.dismiss())
+  await page.getByRole('button', { name: 'Clear corrupted copy' }).click()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), expectedRaw)
+
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Clear corrupted copy' }).click()
+  await page.getByRole('button', { name: 'Enable offline tasks' }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), null)
+})
+
+test('corrupted offline storage remains recoverable while offline and refuses sync on reconnect', async t => {
+  const page = await visit(t, '#/settings')
+  await api(page, 'tasks', 'POST', { title: 'Cached task before corruption' })
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Enable offline tasks' }).click()
+  await page.getByRole('button', { name: /Offline tasks · 0 queued/ }).waitFor()
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller)
+
+  const offlineRequests = []
+  await page.route('**/api/offline*', async route => {
+    offlineRequests.push({ method: route.request().method(), url: route.request().url() })
+    await route.continue()
+  })
+
+  await page.context().setOffline(true)
+  const corruptedOfflineRaw = JSON.stringify({
+    workspace: 'w'.repeat(64),
+    updated: Date.now(),
+    rows: [null],
+    queue: [null],
+  })
+  await page.evaluate(raw => {
+    localStorage.setItem('tasker.offline.v1', raw)
+  }, corruptedOfflineRaw)
+
   await page.reload()
-  await page.getByText(/Cannot read the local queue\. Preserve browser storage\./).waitFor()
-  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), '{broken-json')
+  await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), corruptedOfflineRaw)
+
+  // Reconnecting must not sync or overwrite the corrupted offline copy.
+  await page.context().setOffline(false)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), corruptedOfflineRaw)
+  assert.deepEqual(offlineRequests, [])
+})
+
+test('cross-tab storage corruption closes the offline dialog cleanly and resumes when valid storage returns', async t => {
+  const page = await visit(t, '#/settings')
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Enable offline tasks' }).click()
+  await page.getByRole('button', { name: /Offline tasks · 0 queued/ }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Offline tasks' })
+  await dialog.getByLabel('Offline task title').fill('Legitimate queued task')
+  await dialog.getByRole('button', { name: 'Queue task' }).click()
+  await dialog.getByText('Offline tasks · 1 queued', { exact: true }).waitFor()
+
+  const validRaw = await page.evaluate(() => localStorage.getItem('tasker.offline.v1'))
+  assert.ok(validRaw, 'Expected valid offline storage snapshot')
+  const corruptedRaw = JSON.stringify({
+    ...JSON.parse(validRaw),
+    queue: [...JSON.parse(validRaw).queue, null],
+  })
+
+  const postAttempts = []
+  await page.route('**/api/offline*', async route => {
+    if (route.request().method() === 'POST') postAttempts.push(route.request().url())
+    await route.continue()
+  })
+
+  // Simulate another tab writing corrupted offline storage.
+  await page.evaluate(raw => {
+    const oldValue = localStorage.getItem('tasker.offline.v1')
+    localStorage.setItem('tasker.offline.v1', raw)
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'tasker.offline.v1',
+      oldValue,
+      newValue: raw,
+      storageArea: localStorage,
+    }))
+  }, corruptedRaw)
+
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), corruptedRaw)
+  assert.deepEqual(postAttempts, [])
+
+  // Simulate valid storage being restored externally — normal offline behavior must resume.
+  await page.evaluate(raw => {
+    const oldValue = localStorage.getItem('tasker.offline.v1')
+    localStorage.setItem('tasker.offline.v1', raw)
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'tasker.offline.v1',
+      oldValue,
+      newValue: raw,
+      storageArea: localStorage,
+    }))
+  }, validRaw)
+
+  await page.getByRole('button', { name: /Offline tasks · 1 queued/ }).click()
+  await dialog.getByText('Legitimate queued task').waitFor()
+
+  // Attempting to synchronize when storage has been corrupted in-place must refuse without posting or overwriting.
+  const silentCorruptRaw = JSON.stringify({
+    ...JSON.parse(validRaw),
+    rows: [null],
+  })
+  await page.evaluate(raw => {
+    localStorage.setItem('tasker.offline.v1', raw)
+  }, silentCorruptRaw)
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('alert').filter({ hasText: /Cannot read the local queue\. Preserve browser storage\./ }).waitFor()
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), silentCorruptRaw)
+  assert.deepEqual(postAttempts, [])
+
+  // Restore valid storage again and complete synchronization cleanly.
+  await page.evaluate(raw => {
+    const oldValue = localStorage.getItem('tasker.offline.v1')
+    localStorage.setItem('tasker.offline.v1', raw)
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'tasker.offline.v1',
+      oldValue,
+      newValue: raw,
+      storageArea: localStorage,
+    }))
+  }, validRaw)
+
+  await page.getByRole('button', { name: /Offline tasks · 1 queued/ }).click()
+  await dialog.getByText('Legitimate queued task').waitFor()
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByText('Offline tasks · 0 queued', { exact: true }).waitFor()
+  const tasks = await api(page, 'tasks?kind=planner')
+  assert.ok(tasks.some(task => task.title === 'Legitimate queued task'))
 })
