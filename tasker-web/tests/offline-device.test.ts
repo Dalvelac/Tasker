@@ -6,6 +6,7 @@ import {
   disableDevice,
   enableDevice,
   OFFLINE_STORAGE_KEY,
+  OfflineStorageChangedError,
   OfflineStorageError,
   parseDevice,
   queueChange,
@@ -45,7 +46,20 @@ function sampleDevice(overrides: Partial<Device> = {}): Device {
   }
 }
 
-function installBrowserStorage(initialRaw: string | null) {
+function jsonResponse(data: unknown, status = 200) {
+  return new Response(JSON.stringify(status >= 400 ? data : { data }), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+function installBrowserStorage(
+  initialRaw: string | null,
+  options: {
+    onFetch?: (url: string, init: RequestInit | undefined, callIndex: number) => Promise<Response> | Response
+    onRegisterSw?: () => Promise<void> | void
+  } = {},
+) {
   const store = new Map<string, string>()
   if (initialRaw !== null) store.set(OFFLINE_STORAGE_KEY, initialRaw)
   const originalLocalStorage = globalThis.localStorage
@@ -53,6 +67,7 @@ function installBrowserStorage(initialRaw: string | null) {
   const originalWindow = globalThis.window
   const originalFetch = globalThis.fetch
   let fetchCalls = 0
+  let dispatchedSignals = 0
 
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -68,26 +83,43 @@ function installBrowserStorage(initialRaw: string | null) {
       locks: {
         request: async (_name: string, fn: () => unknown) => fn(),
       },
+      serviceWorker: {
+        register: async () => {
+          await options.onRegisterSw?.()
+          return { installing: null }
+        },
+        ready: Promise.resolve({}),
+        getRegistration: async () => null,
+      },
     },
   })
   Object.defineProperty(globalThis, 'window', {
     configurable: true,
     value: {
-      dispatchEvent: () => true,
+      dispatchEvent: () => {
+        dispatchedSignals += 1
+        return true
+      },
     },
   })
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
-    value: async () => {
+    value: async (input: string | URL | Request, init?: RequestInit) => {
       fetchCalls += 1
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      if (options.onFetch) return options.onFetch(url, init, fetchCalls)
       throw new Error('fetch should not have been called for corrupted offline storage')
     },
   })
 
   return {
     getRaw: () => store.get(OFFLINE_STORAGE_KEY) ?? null,
-    setRaw: (raw: string) => { store.set(OFFLINE_STORAGE_KEY, raw) },
+    setRaw: (raw: string | null) => {
+      if (raw === null) store.delete(OFFLINE_STORAGE_KEY)
+      else store.set(OFFLINE_STORAGE_KEY, raw)
+    },
     getFetchCalls: () => fetchCalls,
+    getDispatchedSignals: () => dispatchedSignals,
     restore() {
       Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: originalLocalStorage })
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: originalNavigator })
@@ -276,11 +308,314 @@ test('storage operations refuse to sync, refresh, overwrite, or discard corrupte
     assert.equal(await clearCorruptedDevice(), false)
     assert.equal(env.getRaw(), validRaw)
 
-    // When storage is genuinely corrupted, explicit clearCorruptedDevice removes it.
+    // When storage changes to another corrupted payload before confirmation completes, refuse to delete unseen data.
     env.setRaw(corruptedRaw)
-    assert.equal(await clearCorruptedDevice(), true)
+    assert.equal(await clearCorruptedDevice('different-corrupted-payload'), false)
+    assert.equal(env.getRaw(), corruptedRaw)
+
+    // When storage is genuinely corrupted and matches expectedRaw, explicit clearCorruptedDevice removes it.
+    assert.equal(await clearCorruptedDevice(corruptedRaw), true)
     assert.equal(env.getRaw(), null)
   } finally {
     env.restore()
+  }
+})
+
+test('in-flight sync, snapshot refresh, and enablement detect external corruption across every async boundary', async () => {
+  const ws = 'a'.repeat(64)
+  const listPayload = { workspace: ws, rows: [sampleRow({ id: 10, title: 'Server row' })] }
+  const damagedDraft = JSON.stringify({
+    workspace: ws,
+    updated: 1_760_000_000_001,
+    rows: [sampleRow()],
+    queue: [{ key: VALID_KEY_3, title: 'Surviving recoverable draft' }, null],
+  })
+
+  // 1. Corruption during initial synchronization GET
+  {
+    const initial = JSON.stringify(sampleDevice({ queue: [{ key: VALID_KEY_1, title: 'Pending 1' }] }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => {
+        env.setRaw(damagedDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => synchronize(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+      assert.equal(env.getFetchCalls(), 1, 'Must stop before issuing any POST')
+    } finally {
+      env.restore()
+    }
+  }
+
+  // 2. Corruption during background snapshot refresh (updateSnapshot)
+  {
+    const initial = JSON.stringify(sampleDevice())
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => {
+        env.setRaw(damagedDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => updateSnapshot(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // 3. Corruption during an outstanding POST (multiple queued changes — must stop before ack GET and before item #2)
+  {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [
+        { key: VALID_KEY_1, title: 'First queued item' },
+        { key: VALID_KEY_2, title: 'Second queued item' },
+      ],
+    }))
+    const methods: string[] = []
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        const method = init?.method ?? 'GET'
+        methods.push(method)
+        if (method === 'POST') {
+          env.setRaw(damagedDraft)
+          return jsonResponse({ ok: true })
+        }
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => synchronize(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+      assert.deepEqual(methods, ['GET', 'POST'], 'Must abort immediately after POST without fetching ack or sending item #2')
+    } finally {
+      env.restore()
+    }
+  }
+
+  // 4. Corruption after a successful POST during the post-POST acknowledgement GET
+  {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [
+        { key: VALID_KEY_1, title: 'First queued item' },
+        { key: VALID_KEY_2, title: 'Second queued item' },
+      ],
+    }))
+    const methods: string[] = []
+    let getCount = 0
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        const method = init?.method ?? 'GET'
+        methods.push(method)
+        if (method === 'POST') return jsonResponse({ ok: true })
+        getCount += 1
+        if (getCount === 2) env.setRaw(damagedDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => synchronize(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+      assert.deepEqual(methods, ['GET', 'POST', 'GET'], 'Must stop before acknowledging item #1 or sending item #2')
+    } finally {
+      env.restore()
+    }
+  }
+
+  // 5. Corruption during conflict snapshot retrieval (after HTTP 409 POST)
+  {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [{ key: VALID_KEY_1, title: 'Stale edit', base: sampleRow() }],
+    }))
+    let getCount = 0
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        if (init?.method === 'POST') return jsonResponse({ error: 'Conflict' }, 409)
+        getCount += 1
+        if (getCount === 2) env.setRaw(damagedDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => synchronize(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // 6. Corruption during offline enablement (during initial GET and during registerShell)
+  {
+    const env = installBrowserStorage(null, {
+      onFetch: async () => {
+        env.setRaw(damagedDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(() => enableDevice(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+    } finally {
+      env.restore()
+    }
+  }
+  {
+    const env = installBrowserStorage(null, {
+      onFetch: async () => jsonResponse(listPayload),
+      onRegisterSw: async () => {
+        env.setRaw(damagedDraft)
+      },
+    })
+    try {
+      await assert.rejects(() => enableDevice(), OfflineStorageError)
+      assert.equal(env.getRaw(), damagedDraft)
+    } finally {
+      env.restore()
+    }
+  }
+})
+
+test('in-flight sync preserves externally replaced snapshots, removals, backups, and workspace mismatches', async () => {
+  const ws = 'a'.repeat(64)
+  const listPayload = { workspace: ws, rows: [sampleRow({ id: 10, title: 'Fresh server row' })] }
+
+  // Replacement with a valid snapshot containing additional pending changes
+  {
+    const initial = JSON.stringify(sampleDevice({ queue: [] }))
+    const replacementWithExtraDraft = JSON.stringify(sampleDevice({
+      updated: 1_760_000_000_555,
+      queue: [{ key: VALID_KEY_2, title: 'Externally added pending draft' }],
+    }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => {
+        env.setRaw(replacementWithExtraDraft)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(
+        () => synchronize(),
+        err => err instanceof OfflineStorageChangedError && err.state === 'replaced',
+      )
+      assert.equal(env.getRaw(), replacementWithExtraDraft)
+      assert.ok(env.getDispatchedSignals() >= 1, 'Same-document replacement must notify UI listeners')
+    } finally {
+      env.restore()
+    }
+  }
+
+  // External restoration of an older valid backup during background updateSnapshot
+  {
+    const initial = JSON.stringify(sampleDevice({ updated: 2_000_000 }))
+    const olderBackup = JSON.stringify(sampleDevice({
+      updated: 1_000_000,
+      queue: [{ key: VALID_KEY_3, title: 'Restored backup draft' }],
+    }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => {
+        env.setRaw(olderBackup)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(
+        () => updateSnapshot(),
+        err => err instanceof OfflineStorageChangedError && err.state === 'replaced',
+      )
+      assert.equal(env.getRaw(), olderBackup)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // External removal of the storage key during sync
+  {
+    const initial = JSON.stringify(sampleDevice({ queue: [{ key: VALID_KEY_1, title: 'Pending' }] }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => {
+        env.setRaw(null)
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(
+        () => synchronize(),
+        err => err instanceof OfflineStorageChangedError && err.state === 'missing',
+      )
+      assert.equal(env.getRaw(), null)
+      assert.equal(env.getFetchCalls(), 1)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // Workspace identity change mid-sync (after POST succeeds, during ack refresh) preserves queue
+  {
+    const initial = JSON.stringify(sampleDevice({ queue: [{ key: VALID_KEY_1, title: 'Keep until same ws' }] }))
+    let getCount = 0
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        if (init?.method === 'POST') return jsonResponse({ ok: true })
+        getCount += 1
+        return jsonResponse({ workspace: getCount === 1 ? ws : 'b'.repeat(64), rows: [sampleRow()] })
+      },
+    })
+    try {
+      await assert.rejects(() => synchronize(), /Workspace changed/)
+      const stored = parseDevice(env.getRaw()!)
+      assert.equal(stored.queue.length, 1)
+      assert.equal(stored.queue[0].sent, true)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // Malformed server response must NOT throw OfflineStorageError or overwrite valid local queue
+  {
+    const initial = JSON.stringify(sampleDevice({ queue: [{ key: VALID_KEY_1, title: 'Valid local draft' }] }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async () => jsonResponse({ workspace: ws, rows: [null] }),
+    })
+    try {
+      await assert.rejects(
+        () => synchronize(),
+        err => !(err instanceof OfflineStorageError) && /invalid offline snapshot/i.test(String(err)),
+      )
+      assert.equal(env.getRaw(), initial)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // Normal multi-item synchronization succeeds cleanly and drains queue
+  {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [
+        { key: VALID_KEY_1, title: 'First legitimate task' },
+        { key: VALID_KEY_2, title: 'Second legitimate task' },
+      ],
+    }))
+    const postedTitles: string[] = []
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as { title: string }
+          postedTitles.push(body.title)
+          return jsonResponse({ ok: true })
+        }
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await synchronize()
+      assert.deepEqual(postedTitles, ['First legitimate task', 'Second legitimate task'])
+      const after = parseDevice(env.getRaw()!)
+      assert.equal(after.queue.length, 0)
+      assert.equal(after.rows[0].title, 'Fresh server row')
+    } finally {
+      env.restore()
+    }
   }
 })

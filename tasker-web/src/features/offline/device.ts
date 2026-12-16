@@ -13,6 +13,7 @@ export type Device = { workspace: string; rows: Row[]; queue: Change[]; updated:
 
 export const OFFLINE_STORAGE_KEY = 'tasker.offline.v1'
 export const CORRUPT_OFFLINE_STORAGE_MESSAGE = 'Cannot read the local queue. Preserve browser storage.'
+export const CHANGED_OFFLINE_STORAGE_MESSAGE = 'Offline browser storage changed during synchronization. Loaded the latest local copy.'
 const signal = 'tasker:device-change'
 const validPriorities = new Set(['low', 'normal', 'high', 'urgent'])
 const uuidPattern = /^[a-f0-9-]{36}$/i
@@ -22,6 +23,20 @@ export class OfflineStorageError extends Error {
   constructor(message = CORRUPT_OFFLINE_STORAGE_MESSAGE) {
     super(message)
     this.name = 'OfflineStorageError'
+  }
+}
+
+export class OfflineStorageChangedError extends Error {
+  readonly state: 'missing' | 'replaced'
+  constructor(state: 'missing' | 'replaced', message?: string) {
+    super(
+      message ??
+        (state === 'missing'
+          ? 'Offline browser storage was removed externally.'
+          : CHANGED_OFFLINE_STORAGE_MESSAGE),
+    )
+    this.name = 'OfflineStorageChangedError'
+    this.state = state
   }
 }
 
@@ -118,10 +133,14 @@ export function readDevice(): Device | null {
   return parseDevice(text)
 }
 
-function write(device: Device | null) {
-  if (device) localStorage.setItem(OFFLINE_STORAGE_KEY, JSON.stringify(device))
-  else localStorage.removeItem(OFFLINE_STORAGE_KEY)
+function notifyChange() {
   window.dispatchEvent(new Event(signal))
+}
+
+function writeRaw(raw: string | null) {
+  if (raw !== null) localStorage.setItem(OFFLINE_STORAGE_KEY, raw)
+  else localStorage.removeItem(OFFLINE_STORAGE_KEY)
+  notifyChange()
 }
 
 export function observe(listener: () => void) {
@@ -136,21 +155,75 @@ export function observe(listener: () => void) {
   }
 }
 
-function locked<T = void>(action: (device: Device | null) => Promise<T> | T) {
-  return navigator.locks.request(OFFLINE_STORAGE_KEY, () => action(readDevice()))
+/**
+ * Tracks the exact raw localStorage value owned by an in-flight locked operation.
+ *
+ * Web Locks serialize cooperating Tasker tabs, while verify()/commit() detect
+ * out-of-band modifications (external tabs, DevTools, same-document edits, or
+ * recovery tools) across async boundaries before any further request or write.
+ * Note: browser localStorage does not provide cross-process atomic CAS, so a
+ * concurrent external writer racing inside the synchronous check-then-write
+ * instruction pair cannot be prevented at the browser storage layer.
+ */
+type StorageSession = {
+  verify: () => void
+  commit: (next: Device | null) => void
 }
 
-export function clearCorruptedDevice(): Promise<boolean> {
+function createStorageSession(initialRaw: string | null): StorageSession {
+  let expectedRaw: string | null = initialRaw
+
+  function verify() {
+    const currentRaw = localStorage.getItem(OFFLINE_STORAGE_KEY)
+    if (currentRaw === expectedRaw) return
+    // Sync UI state even when the modification happened in the same document without a StorageEvent.
+    notifyChange()
+    if (currentRaw === null) {
+      throw new OfflineStorageChangedError('missing')
+    }
+    // Distinguish corrupted storage from a replacement valid snapshot without touching currentRaw.
+    parseDevice(currentRaw)
+    throw new OfflineStorageChangedError('replaced')
+  }
+
+  function commit(next: Device | null) {
+    verify()
+    const nextRaw = next ? JSON.stringify(next) : null
+    writeRaw(nextRaw)
+    expectedRaw = nextRaw
+  }
+
+  return { verify, commit }
+}
+
+function locked<T = void>(action: (device: Device | null, session: StorageSession) => Promise<T> | T) {
   return navigator.locks.request(OFFLINE_STORAGE_KEY, () => {
     const raw = localStorage.getItem(OFFLINE_STORAGE_KEY)
-    if (raw === null) return false
+    const device = raw === null ? null : parseDevice(raw)
+    const session = createStorageSession(raw)
+    return action(device, session)
+  })
+}
+
+export function clearCorruptedDevice(expectedRaw?: string | null): Promise<boolean> {
+  return navigator.locks.request(OFFLINE_STORAGE_KEY, () => {
+    const raw = localStorage.getItem(OFFLINE_STORAGE_KEY)
+    if (raw === null) {
+      notifyChange()
+      return false
+    }
+    if (expectedRaw !== undefined && raw !== expectedRaw) {
+      // Storage changed while confirmation was open — refresh UI instead of clearing unseen data.
+      notifyChange()
+      return false
+    }
     try {
       parseDevice(raw)
       // Data recovered cleanly in another tab — refuse to clear valid state.
-      window.dispatchEvent(new Event(signal))
+      notifyChange()
       return false
     } catch {
-      write(null)
+      writeRaw(null)
       return true
     }
   })
@@ -161,10 +234,22 @@ async function load() {
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
   })
-  if (!data.workspace || typeof data.workspace !== 'string' || !Array.isArray(data.rows)) {
+  if (!data.workspace || typeof data.workspace !== 'string' || !data.workspace.trim() || !Array.isArray(data.rows)) {
     throw new Error('Offline access unavailable. Verify your private workspace.')
   }
-  const rows = data.rows.map(validateRow)
+  let rows: Row[]
+  try {
+    const seenIds = new Set<number>()
+    rows = data.rows.map(entry => {
+      const row = validateRow(entry)
+      if (seenIds.has(row.id)) throw new Error('Duplicate row id')
+      seenIds.add(row.id)
+      return row
+    })
+  } catch (cause) {
+    // Never classify a bad server response as local browser storage corruption.
+    throw new Error('Server returned an invalid offline snapshot. Your local queue was kept unchanged.', { cause })
+  }
   return { workspace: data.workspace, rows, updated: Date.now() }
 }
 
@@ -184,71 +269,86 @@ export async function registerShell() {
 }
 
 export function updateSnapshot() {
-  return locked(async device => {
+  return locked(async (device, session) => {
     if (!device) return
     const latest = await load()
+    session.verify()
     if (device.workspace !== latest.workspace) throw new Error('Workspace changed. Kept the original offline copy.')
-    write({ ...latest, queue: device.queue })
+    session.commit({ ...latest, queue: device.queue })
   })
 }
 
 export function enableDevice() {
-  return locked(async current => {
+  return locked(async (current, session) => {
     if (current) throw new Error('Offline access is already enabled.')
     const data = await load()
+    session.verify()
     await registerShell()
-    write({ ...data, queue: [] })
+    session.commit({ ...data, queue: [] })
   })
 }
 
 export function disableDevice() {
-  return locked(async current => {
+  return locked(async (current, session) => {
     if (current?.queue.length) throw new Error('Finish syncing or resolve pending changes first.')
-    write(null)
+    session.commit(null)
     const registration = await navigator.serviceWorker.getRegistration('/')
+    if (localStorage.getItem(OFFLINE_STORAGE_KEY) !== null) return
     if (registration?.active?.scriptURL.includes('/offline-worker.js?')) await registration.unregister()
-    for (const name of await caches.keys()) if (name.startsWith('tasker-shell-v1-')) await caches.delete(name)
+    for (const name of await caches.keys()) {
+      if (localStorage.getItem(OFFLINE_STORAGE_KEY) !== null) return
+      if (name.startsWith('tasker-shell-v1-')) await caches.delete(name)
+    }
   })
 }
 
 export function queueChange(workspace: string, title: string, base?: Row, previous?: Change, done = false) {
-  return locked(device => {
+  return locked((device, session) => {
     if (device?.workspace !== workspace) throw new Error('Offline workspace changed.')
     const old = device.queue.find(c => previous ? previous.key === c.key : base && base.id === c.base?.id)
     if (old?.sent || (previous && !old) || (!previous && old))
       throw new Error('This task changed in another tab. Review the list again.')
     if (!title.trim() || title.trim().length > 2000) throw new Error('Enter a title of 1–2000 characters.')
     const change: Change = { key: crypto.randomUUID(), title: title.trim(), base, done: done || old?.done ? true : undefined }
-    device.queue = [...device.queue.filter(c => c !== old), change]
-    write(device)
+    session.commit({ ...device, queue: [...device.queue.filter(c => c !== old), change] })
   })
 }
 
 export function resolveChange(workspace: string, key: string, copy: boolean) {
-  return locked(device => {
+  return locked((device, session) => {
     if (device?.workspace !== workspace) throw new Error('Offline workspace changed.')
     const change = device.queue.find(c => c.key === key)
     if (!change?.conflict) throw new Error('Conflict already resolved.')
-    device.queue = device.queue.filter(c => c !== change)
-    if (copy) device.queue.push({ key: crypto.randomUUID(), title: change.title, done: change.done })
-    write(device)
+    const nextQueue = device.queue.filter(c => c !== change)
+    if (copy) nextQueue.push({ key: crypto.randomUUID(), title: change.title, done: change.done })
+    session.commit({ ...device, queue: nextQueue })
   })
 }
 
-// Hold a same-origin Web Lock through ack persistence. A crashed tab leaves an
-// immutable sent payload, so retry can only replay the identical server receipt.
+// Hold a same-origin Web Lock through ack persistence and reverify expected raw
+// storage across every async boundary. A crashed tab or interrupted ack leaves an
+// immutable sent payload, so retry replays the identical server receipt safely.
 export function synchronize() {
-  return locked(async device => {
-    if (!device) return
+  return locked(async (initialDevice, session) => {
+    if (!initialDevice) return
+    let device: Device = initialDevice
     const latest = await load()
-    if (latest.workspace !== device.workspace) throw new Error('Workspace changed. Local changes kept. Reconnect to the original workspace.')
-    device.rows = latest.rows
-    device.updated = latest.updated
-    write(device)
+    session.verify()
+    if (latest.workspace !== device.workspace) {
+      throw new Error('Workspace changed. Local changes kept. Reconnect to the original workspace.')
+    }
+    device = { ...device, rows: latest.rows, updated: latest.updated }
+    session.commit(device)
+
     for (const change of [...device.queue]) {
       if (change.conflict) continue
-      change.sent = true
-      write(device)
+      const sentDevice: Device = {
+        ...device,
+        queue: device.queue.map(c => c.key === change.key ? { ...c, sent: true } : c),
+      }
+      session.commit(sentDevice)
+      device = sentDevice
+
       try {
         await apiRequest('/api/offline', {
           method: 'POST', signal: AbortSignal.timeout(15000),
@@ -258,20 +358,35 @@ export function synchronize() {
           }),
         })
       } catch (e) {
+        session.verify()
         if (!(e instanceof ApiError) || ![404, 409].includes(e.status) || !change.base) throw e
         const current = await load()
+        session.verify()
         if (current.workspace !== device.workspace) throw new Error('Workspace changed. Kept local queue.', { cause: e })
-        change.conflict = { current: current.rows.find(row => row.id === change.base!.id)?.title ?? null }
-        write(device)
+        const conflict = { current: current.rows.find(row => row.id === change.base!.id)?.title ?? null }
+        const conflictDevice: Device = {
+          ...device,
+          queue: device.queue.map(c => c.key === change.key ? { ...c, conflict } : c),
+        }
+        session.commit(conflictDevice)
+        device = conflictDevice
         continue
       }
-      // Acknowledge only once we can also replace the cached projection.
+
+      // Stop before fetching a refresh or acknowledging if storage changed while POST was in flight.
+      session.verify()
+      // Acknowledge only once we can also replace the cached projection without overwriting external changes.
       const refreshed = await load()
+      session.verify()
       if (refreshed.workspace !== device.workspace) throw new Error('Workspace changed. Kept local queue.')
-      device.rows = refreshed.rows
-      device.updated = refreshed.updated
-      device.queue = device.queue.filter(c => c.key !== change.key)
-      write(device)
+      const ackDevice: Device = {
+        ...device,
+        rows: refreshed.rows,
+        updated: refreshed.updated,
+        queue: device.queue.filter(c => c.key !== change.key),
+      }
+      session.commit(ackDevice)
+      device = ackDevice
     }
   })
 }

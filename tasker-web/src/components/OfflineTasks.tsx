@@ -3,8 +3,8 @@ import { apiRequest } from '../lib/api'
 import { plural } from '../lib/format'
 import {
   clearCorruptedDevice, CORRUPT_OFFLINE_STORAGE_MESSAGE, disableDevice, enableDevice, observe,
-  OfflineStorageError, queueChange, readDevice, readRawDevice, registerShell, resolveChange,
-  synchronize, updateSnapshot, type Change, type Device, type Row,
+  OfflineStorageChangedError, OfflineStorageError, queueChange, readDevice, readRawDevice,
+  registerShell, resolveChange, synchronize, updateSnapshot, type Change, type Device, type Row,
 } from '../features/offline/device'
 import { Dialog } from './Dialog'
 
@@ -72,6 +72,19 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
     setCorrupted(true)
     setError(message)
   }, [])
+  const syncFromStorage = useCallback(() => {
+    try {
+      const next = readDevice()
+      setDevice(next)
+      if (!next) setOpened(false)
+      setCorrupted(false)
+      setError('')
+      return { corrupted: false, device: next }
+    } catch {
+      markCorrupted()
+      return { corrupted: true, device: null }
+    }
+  }, [markCorrupted])
   async function run(action: () => Promise<void>) {
     if (busy) return false
     setBusy(true)
@@ -84,7 +97,17 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
         markCorrupted(e.message)
         return false
       }
-      setError(e instanceof Error ? e.message : 'Could not save this change.')
+      if (e instanceof OfflineStorageChangedError) {
+        const latest = syncFromStorage()
+        if (!latest.corrupted && e.state === 'replaced') setError(e.message)
+        return false
+      }
+      try {
+        readDevice()
+        setError(e instanceof Error ? e.message : 'Could not save this change.')
+      } catch {
+        markCorrupted()
+      }
       return false
     } finally { setBusy(false) }
   }
@@ -106,9 +129,11 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
   }
   async function handleClearCorrupted() {
     if (busy || !corrupted) return
+    let expectedRaw: string | null = null
+    try { expectedRaw = readRawDevice() } catch { /* storage blocked */ }
     if (!window.confirm('Clear the unreadable offline copy from this browser? Download a raw backup first if you need to inspect pending edits.')) return
     await run(async () => {
-      const removed = await clearCorruptedDevice()
+      const removed = await clearCorruptedDevice(expectedRaw)
       if (removed) setCorrupted(false)
     })
   }
@@ -117,7 +142,13 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
   })
   const start = useEffectEvent(() => {
     if (!device || corrupted || !navigator.onLine) return
-    void registerShell().catch(() => setError('Could not update the offline shell.'))
+    void registerShell().catch(() => {
+      try {
+        if (readDevice()) setError('Could not update the offline shell.')
+      } catch {
+        markCorrupted()
+      }
+    })
     void sync()
   })
   const handleOffline = useEffectEvent(() => {
@@ -127,14 +158,7 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
   useEffect(() => {
     let active = true
     const off = observe(() => {
-      try {
-        const next = readDevice()
-        setDevice(next)
-        setCorrupted(false)
-        setError('')
-      } catch {
-        markCorrupted()
-      }
+      syncFromStorage()
     })
     function connected() { setOnline(true); reconnect() }
     window.addEventListener('online', connected)
@@ -146,7 +170,7 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
       window.removeEventListener('online', connected)
       window.removeEventListener('offline', handleOffline)
     }
-  }, [markCorrupted])
+  }, [syncFromStorage])
   useEffect(() => {
     if (!settings || device || corrupted || !('serviceWorker' in navigator) || !navigator.locks || !import.meta.env.PROD) return
     let cancelled = false
@@ -165,15 +189,23 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
           markCorrupted(e.message)
           return
         }
-        setError('Could not refresh the offline copy.')
+        if (e instanceof OfflineStorageChangedError) {
+          syncFromStorage()
+          return
+        }
+        try {
+          if (readDevice()) setError('Could not refresh the offline copy.')
+        } catch {
+          markCorrupted()
+        }
       })
     }, 750)
     return () => clearTimeout(timer)
-  }, [tasks, workspace, corrupted, online, opened, markCorrupted])
+  }, [tasks, workspace, corrupted, online, opened, markCorrupted, syncFromStorage])
 
   if (corrupted) {
     return <>
-      <span role="alert">{error || CORRUPT_OFFLINE_STORAGE_MESSAGE}</span>
+      <span role="alert">{CORRUPT_OFFLINE_STORAGE_MESSAGE}</span>
       <button className="button" type="button" onClick={downloadRawBackup}>Download offline backup</button>
       <button className="button" type="button" disabled={busy} onClick={() => void handleClearCorrupted()}>Clear corrupted copy</button>
     </>

@@ -313,3 +313,244 @@ test('cross-tab storage corruption closes the offline dialog cleanly and resumes
   const tasks = await api(page, 'tasks?kind=planner')
   assert.ok(tasks.some(task => task.title === 'Legitimate queued task'))
 })
+
+test('two-tab corruption during in-flight initial sync preserves damaged storage and raw backup', async t => {
+  const page = await visit(t, '#/today')
+  const otherTab = await page.context().newPage()
+  await otherTab.goto('/api/sections')
+
+  const initial = await api(page, 'offline?list=1')
+  const validRaw = JSON.stringify({ ...initial, updated: Date.now(), queue: [] })
+  const damagedRaw = JSON.stringify({
+    ...initial,
+    updated: Date.now(),
+    queue: [{ key: crypto.randomUUID(), title: 'Only surviving draft in damaged snapshot' }, null],
+  })
+
+  await otherTab.evaluate(([k, v]) => localStorage.setItem(k, v), ['tasker.offline.v1', validRaw])
+
+  let releaseGet
+  let markGetPaused
+  const getHeld = new Promise(resolve => { releaseGet = resolve })
+  const getPaused = new Promise(resolve => { markGetPaused = resolve })
+  let listGets = 0
+  const postCalls = []
+
+  await page.route('**/api/offline*', async route => {
+    const req = route.request()
+    if (req.method() === 'POST') {
+      postCalls.push(req.url())
+      return route.continue()
+    }
+    if (req.url().includes('list=1')) {
+      listGets += 1
+      if (listGets === 1) {
+        const response = await route.fetch()
+        markGetPaused()
+        await getHeld
+        return route.fulfill({ response })
+      }
+    }
+    return route.continue()
+  })
+
+  await page.reload()
+  await getPaused
+
+  // Real second tab writes a damaged snapshot while Tab 1's initial GET /api/offline?list=1 is in flight.
+  await otherTab.evaluate(([k, v]) => localStorage.setItem(k, v), ['tasker.offline.v1', damagedRaw])
+  const alert = page.getByRole('alert').filter({ hasText: 'Cannot read the local queue. Preserve browser storage.' })
+  await alert.waitFor()
+
+  const [downloadBefore] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download offline backup' }).click(),
+  ])
+  assert.equal(await readFile(await downloadBefore.path(), 'utf8'), damagedRaw)
+
+  // Release the in-flight GET response — stale snapshot must NOT overwrite damaged storage or clear alert.
+  releaseGet()
+  await page.getByRole('button', { name: 'Clear corrupted copy' }).waitFor()
+  await until(
+    () => page.getByRole('button', { name: 'Clear corrupted copy' }).isEnabled(),
+    enabled => enabled === true,
+  )
+
+  assert.equal(await alert.isVisible(), true)
+  assert.equal(await otherTab.evaluate(() => localStorage.getItem('tasker.offline.v1')), damagedRaw)
+  assert.deepEqual(postCalls, [])
+
+  const [downloadAfter] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: 'Download offline backup' }).click(),
+  ])
+  assert.equal(await readFile(await downloadAfter.path(), 'utf8'), damagedRaw)
+  await page.getByRole('heading', { name: 'Today Command Center' }).waitFor()
+})
+
+test('in-flight sync preserves externally replaced valid snapshots and external removals across tabs', async t => {
+  const page = await visit(t, '#/today')
+  const otherTab = await page.context().newPage()
+  await otherTab.goto('/api/sections')
+
+  const initial = await api(page, 'offline?list=1')
+  const validInitial = JSON.stringify({ ...initial, updated: Date.now() - 1000, queue: [] })
+  const replacedWithDraft = JSON.stringify({
+    ...initial,
+    updated: Date.now(),
+    queue: [{ key: crypto.randomUUID(), title: 'Draft added by second tab during sync' }],
+  })
+
+  await otherTab.evaluate(([k, v]) => localStorage.setItem(k, v), ['tasker.offline.v1', validInitial])
+
+  let releaseGet
+  let markGetPaused
+  const getHeld = new Promise(resolve => { releaseGet = resolve })
+  const getPaused = new Promise(resolve => { markGetPaused = resolve })
+  let pausedOnce = false
+
+  await page.route('**/api/offline*', async route => {
+    if (route.request().method() === 'GET' && route.request().url().includes('list=1') && !pausedOnce) {
+      pausedOnce = true
+      const response = await route.fetch()
+      markGetPaused()
+      await getHeld
+      return route.fulfill({ response })
+    }
+    return route.continue()
+  })
+
+  await page.reload()
+  await getPaused
+
+  await otherTab.evaluate(([k, v]) => localStorage.setItem(k, v), ['tasker.offline.v1', replacedWithDraft])
+  await page.getByRole('button', { name: /Offline tasks · 1 queued/ }).waitFor()
+
+  releaseGet()
+  await page.getByRole('button', { name: /Offline tasks · 1 queued/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Offline tasks' })
+  await dialog.getByText('Draft added by second tab during sync').waitFor()
+  assert.equal(await otherTab.evaluate(() => localStorage.getItem('tasker.offline.v1')), replacedWithDraft)
+
+  // Now clicking Sync now cleanly syncs the preserved draft from the replacement snapshot.
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByText('Offline tasks · 0 queued', { exact: true }).waitFor()
+  const syncedTasks = await api(page, 'tasks?kind=planner')
+  assert.ok(syncedTasks.some(item => item.title === 'Draft added by second tab during sync'))
+
+  // External removal of the storage key closes the offline dialog cleanly without resurrecting storage.
+  await otherTab.evaluate(() => localStorage.removeItem('tasker.offline.v1'))
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await otherTab.evaluate(() => localStorage.getItem('tasker.offline.v1')), null)
+})
+
+test('same-document corruption after POST aborts before ack and prevents duplicates on recovery', async t => {
+  const page = await visit(t, '#/settings')
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Enable offline tasks' }).click()
+  await page.getByRole('button', { name: /Offline tasks · 0 queued/ }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Offline tasks' })
+  await dialog.getByLabel('Offline task title').fill('First before interruption')
+  await dialog.getByRole('button', { name: 'Queue task' }).click()
+  await dialog.getByLabel('Offline task title').fill('Second after interruption')
+  await dialog.getByRole('button', { name: 'Queue task' }).click()
+  await dialog.getByText('Offline tasks · 2 queued', { exact: true }).waitFor()
+
+  let getCount = 0
+  let postCount = 0
+  let releaseAckGet
+  let markAckPaused
+  const ackHeld = new Promise(resolve => { releaseAckGet = resolve })
+  const ackPaused = new Promise(resolve => { markAckPaused = resolve })
+
+  await page.route('**/api/offline*', async route => {
+    const req = route.request()
+    if (req.method() === 'POST') {
+      postCount += 1
+      return route.continue()
+    }
+    if (req.url().includes('list=1')) {
+      getCount += 1
+      if (getCount === 2) {
+        const response = await route.fetch()
+        markAckPaused()
+        await ackHeld
+        return route.fulfill({ response })
+      }
+    }
+    return route.continue()
+  })
+
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await ackPaused
+
+  // Capture the valid post-POST state (first item marked sent: true), then corrupt in-place without a StorageEvent.
+  const preCorruptValidRaw = await page.evaluate(() => localStorage.getItem('tasker.offline.v1'))
+  assert.ok(preCorruptValidRaw)
+  const damagedRaw = JSON.stringify({
+    ...JSON.parse(preCorruptValidRaw),
+    queue: [...JSON.parse(preCorruptValidRaw).queue, null],
+  })
+  await page.evaluate(raw => {
+    localStorage.setItem('tasker.offline.v1', raw)
+  }, damagedRaw)
+
+  releaseAckGet()
+  await dialog.waitFor({ state: 'hidden' })
+  await page.getByRole('alert').filter({ hasText: 'Cannot read the local queue. Preserve browser storage.' }).waitFor()
+
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), damagedRaw)
+  assert.equal(postCount, 1, 'Second queued item must not be sent after storage corruption')
+  assert.deepEqual(
+    (await api(page, 'tasks?kind=planner')).map(item => item.title),
+    ['First before interruption'],
+  )
+
+  // Restore the valid pre-corruption snapshot (first item still sent: true) and verify idempotent replay creates zero duplicates.
+  await page.unroute('**/api/offline*')
+  await page.evaluate(raw => {
+    const oldValue = localStorage.getItem('tasker.offline.v1')
+    localStorage.setItem('tasker.offline.v1', raw)
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'tasker.offline.v1',
+      oldValue,
+      newValue: raw,
+      storageArea: localStorage,
+    }))
+  }, preCorruptValidRaw)
+
+  await page.getByRole('button', { name: /Offline tasks · 2 queued/ }).click()
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByText('Offline tasks · 0 queued', { exact: true }).waitFor()
+
+  const finalTasks = await api(page, 'tasks?kind=planner')
+  assert.deepEqual(
+    finalTasks.map(item => item.title).sort(),
+    ['First before interruption', 'Second after interruption'],
+  )
+})
+
+test('malformed server offline snapshot preserves valid local queue without triggering corruption deletion UI', async t => {
+  const page = await visit(t, '#/settings')
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Enable offline tasks' }).click()
+  await page.getByRole('button', { name: /Offline tasks · 0 queued/ }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Offline tasks' })
+  await dialog.getByLabel('Offline task title').fill('Keep local queue safe from server bug')
+  await dialog.getByRole('button', { name: 'Queue task' }).click()
+  await dialog.getByText('Offline tasks · 1 queued', { exact: true }).waitFor()
+
+  const beforeRaw = await page.evaluate(() => localStorage.getItem('tasker.offline.v1'))
+  await page.route('**/api/offline?list=1', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ data: { workspace: JSON.parse(beforeRaw).workspace, rows: [null] } }),
+  }))
+
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByRole('alert').filter({ hasText: /invalid offline snapshot/i }).waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Clear corrupted copy' }).count(), 0)
+  assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), beforeRaw)
+})
