@@ -1,6 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  isValidOfflineTimestamp,
+  isValidOfflineUuid,
+  isValidOfflineWorkspace,
+} from '../shared/offlineValidation.ts'
+import {
   clearCorruptedDevice,
   CORRUPT_OFFLINE_STORAGE_MESSAGE,
   disableDevice,
@@ -173,12 +178,16 @@ test('parseDevice rejects invalid JSON syntax, null roots, and malformed root st
     JSON.stringify({}),
     JSON.stringify({ workspace: '', rows: [], queue: [], updated: 1 }),
     JSON.stringify({ workspace: '   ', rows: [], queue: [], updated: 1 }),
+    JSON.stringify({ workspace: 'ws', rows: [], queue: [], updated: 1 }),
+    JSON.stringify({ workspace: 'g'.repeat(64), rows: [], queue: [], updated: 1 }),
+    JSON.stringify({ workspace: 'a'.repeat(63), rows: [], queue: [], updated: 1 }),
     JSON.stringify({ workspace: 123, rows: [], queue: [], updated: 1 }),
-    JSON.stringify({ workspace: 'ws', rows: null, queue: [], updated: 1 }),
-    JSON.stringify({ workspace: 'ws', rows: [], queue: {}, updated: 1 }),
-    JSON.stringify({ workspace: 'ws', rows: [], queue: [], updated: -1 }),
-    JSON.stringify({ workspace: 'ws', rows: [], queue: [], updated: '100' }),
-    JSON.stringify({ workspace: 'ws', rows: [], queue: [] }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: null, queue: [], updated: 1 }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: [], queue: {}, updated: 1 }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: [], queue: [], updated: -1 }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: [], queue: [], updated: 1.5 }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: [], queue: [], updated: '100' }),
+    JSON.stringify({ workspace: 'a'.repeat(64), rows: [], queue: [] }),
   ]
 
   for (const payload of invalidPayloads) {
@@ -189,8 +198,113 @@ test('parseDevice rejects invalid JSON syntax, null roots, and malformed root st
     )
   }
 
-  assert.throws(() => validateDevice({ workspace: 'ws', rows: [], queue: [], updated: Number.NaN }), OfflineStorageError)
-  assert.throws(() => validateDevice({ workspace: 'ws', rows: [], queue: [], updated: Number.POSITIVE_INFINITY }), OfflineStorageError)
+  assert.throws(() => validateDevice({ workspace: 'a'.repeat(64), rows: [], queue: [], updated: Number.NaN }), OfflineStorageError)
+  assert.throws(() => validateDevice({ workspace: 'a'.repeat(64), rows: [], queue: [], updated: Number.POSITIVE_INFINITY }), OfflineStorageError)
+})
+
+test('shared offline identity and timestamp validators accept canonical formats and reject malformed values', () => {
+  // Valid UUIDs: crypto.randomUUID(), RFC 4122/9562 v1/v4/v5/v7, uppercase & lowercase
+  const validUuids = [
+    crypto.randomUUID(),
+    crypto.randomUUID().toUpperCase(),
+    '6ba7b810-9dad-11d1-80b4-00c04fd430c8', // v1
+    '6ba7b811-9dad-51d1-90b4-00c04fd430c8', // v5
+    '0192b7e8-7c4d-7a2b-a123-456789abcdef', // v7
+  ]
+  for (const id of validUuids) {
+    assert.equal(isValidOfflineUuid(id), true, `Expected valid UUID: ${id}`)
+  }
+
+  const invalidUuids: unknown[] = [
+    '-'.repeat(36),
+    '00000000-0000-0000-0000-000000000000', // nil UUID
+    'ffffffff-ffff-ffff-ffff-ffffffffffff', // max UUID
+    '11111111-1111-0111-8111-111111111111', // version 0
+    '11111111-1111-9111-8111-111111111111', // unsupported version 9
+    '11111111-1111-4111-0111-111111111111', // invalid variant 0
+    '11111111-1111-4111-c111-111111111111', // invalid variant c
+    '11111111111141118111111111111111', // missing hyphens
+    '1111111-11111-4111-8111-111111111111', // misplaced hyphens
+    '11111111-1111-4111-8111-11111111111g', // non-hex char
+    '11111111-1111-4111-8111-11111111111', // too short (35)
+    '11111111-1111-4111-8111-1111111111111', // too long (37)
+    ` ${VALID_KEY_1}`,
+    '',
+    null,
+    123,
+  ]
+  for (const bad of invalidUuids) {
+    assert.equal(isValidOfflineUuid(bad), false, `Expected invalid UUID to be rejected: ${String(bad)}`)
+    assert.throws(
+      () => validateDevice(sampleDevice({ queue: [{ key: bad as string, title: 'Bad key change' }] })),
+      OfflineStorageError,
+    )
+  }
+
+  // Valid SQLite and ISO 8601 timestamps (preserving exact string untouched)
+  const validTimestamps = [
+    '2026-10-01 09:00:00',
+    '2024-02-29 23:59:59',
+    '2000-02-29 00:00:00',
+    '2026-10-01 09:00:00.123',
+    '2026-10-01T09:00:00Z',
+    '2026-10-01T09:00:00.123456Z',
+    '2026-10-01T09:00:00+02:00',
+    '2026-10-01T09:00:00-05:30',
+    '2026-10-01T09:00:00+14:00',
+  ]
+  for (const stamp of validTimestamps) {
+    assert.equal(isValidOfflineTimestamp(stamp), true, `Expected valid timestamp: ${stamp}`)
+    const parsed = parseDevice(JSON.stringify(sampleDevice({ rows: [sampleRow({ created_at: stamp })] })))
+    assert.equal(parsed.rows[0].created_at, stamp, 'Timestamp string must be preserved verbatim')
+  }
+
+  const invalidTimestamps: unknown[] = [
+    '',
+    '   ',
+    'broken-date',
+    'another',
+    '2026-10-01', // date only without time
+    '2026-02-29 12:00:00', // non-leap year
+    '1900-02-29 12:00:00', // century non-leap year
+    '2026-04-31 12:00:00', // April has 30 days
+    '2026-13-01 12:00:00', // invalid month
+    '2026-00-10 12:00:00', // zero month
+    '0000-01-01 00:00:00', // zero year
+    '2026-10-01 24:00:00', // invalid hour
+    '2026-10-01 12:60:00', // invalid minute
+    '2026-10-01 12:00:60', // invalid second
+    '2026-10-01T12:00:00+14:01', // invalid offset > +14:00
+    '2026-10-01T12:00:00+25:00', // invalid offset hour
+    '2026-10-01T12:00:00-05:60', // invalid offset minute
+    ' 2026-10-01 09:00:00', // leading space
+    '2026-10-01 09:00:00 ', // trailing space
+    null,
+    1760000000000,
+  ]
+  for (const bad of invalidTimestamps) {
+    assert.equal(isValidOfflineTimestamp(bad), false, `Expected invalid timestamp to be rejected: ${String(bad)}`)
+    assert.throws(
+      () => validateDevice(sampleDevice({ rows: [sampleRow({ created_at: bad as string })] })),
+      OfflineStorageError,
+    )
+    assert.throws(
+      () =>
+        validateDevice(sampleDevice({
+          queue: [
+            { key: VALID_KEY_1, title: 'Valid draft' },
+            { key: VALID_KEY_2, title: 'Damaged base stamp', base: sampleRow({ created_at: bad as string }) },
+          ],
+        })),
+      OfflineStorageError,
+    )
+  }
+
+  // Workspace digest validation
+  assert.equal(isValidOfflineWorkspace('0123456789abcdef'.repeat(4)), true)
+  assert.equal(isValidOfflineWorkspace('0123456789ABCDEF'.repeat(4)), false)
+  assert.equal(isValidOfflineWorkspace('w'.repeat(64)), false)
+  assert.equal(isValidOfflineWorkspace('ws'), false)
 })
 
 test('validateDevice rejects null rows, missing required row fields, invalid row field types, and duplicate row IDs', () => {

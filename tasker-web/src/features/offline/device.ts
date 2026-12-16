@@ -1,4 +1,16 @@
 import { ApiError, apiRequest } from '../../lib/api.ts'
+import {
+  isValidIsoCalendarDate,
+  isValidOfflinePriority,
+  isValidOfflineRevision,
+  isValidOfflineTaskId,
+  isValidOfflineTimestamp,
+  isValidOfflineTitle,
+  isValidOfflineUpdated,
+  isValidOfflineUuid,
+  isValidOfflineWorkspace,
+  MAX_OFFLINE_TITLE_LENGTH,
+} from '../../../shared/offlineValidation.ts'
 
 export type Row = { id: number; revision: number; created_at: string; title: string; date: string | null; priority: string }
 export type Change = {
@@ -15,9 +27,6 @@ export const OFFLINE_STORAGE_KEY = 'tasker.offline.v1'
 export const CORRUPT_OFFLINE_STORAGE_MESSAGE = 'Cannot read the local queue. Preserve browser storage.'
 export const CHANGED_OFFLINE_STORAGE_MESSAGE = 'Offline browser storage changed during synchronization. Loaded the latest local copy.'
 const signal = 'tasker:device-change'
-const validPriorities = new Set(['low', 'normal', 'high', 'urgent'])
-const uuidPattern = /^[a-f0-9-]{36}$/i
-const datePattern = /^\d{4}-\d{2}-\d{2}$/
 
 export class OfflineStorageError extends Error {
   constructor(message = CORRUPT_OFFLINE_STORAGE_MESSAGE) {
@@ -44,29 +53,23 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-function isValidIsoDate(value: string): boolean {
-  if (!datePattern.test(value)) return false
-  const parsed = new Date(`${value}T00:00:00Z`)
-  return Number.isFinite(parsed.getTime()) && parsed.toISOString().startsWith(value)
-}
-
 function validateRow(raw: unknown): Row {
   if (!isPlainObject(raw)) throw new OfflineStorageError()
   const { id, revision, created_at, title, date, priority } = raw
-  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) throw new OfflineStorageError()
-  if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision < 0) throw new OfflineStorageError()
-  if (typeof created_at !== 'string' || !created_at.trim()) throw new OfflineStorageError()
-  if (typeof title !== 'string' || !title.trim()) throw new OfflineStorageError()
-  if (date !== null && (typeof date !== 'string' || !isValidIsoDate(date))) throw new OfflineStorageError()
-  if (typeof priority !== 'string' || !validPriorities.has(priority)) throw new OfflineStorageError()
+  if (!isValidOfflineTaskId(id)) throw new OfflineStorageError()
+  if (!isValidOfflineRevision(revision)) throw new OfflineStorageError()
+  if (!isValidOfflineTimestamp(created_at)) throw new OfflineStorageError()
+  if (!isValidOfflineTitle(title)) throw new OfflineStorageError()
+  if (date !== null && !isValidIsoCalendarDate(date)) throw new OfflineStorageError()
+  if (!isValidOfflinePriority(priority)) throw new OfflineStorageError()
   return { id, revision, created_at, title, date, priority }
 }
 
 function validateChange(raw: unknown): Change {
   if (!isPlainObject(raw)) throw new OfflineStorageError()
   const { key, base, title, done, sent, conflict } = raw
-  if (typeof key !== 'string' || !uuidPattern.test(key)) throw new OfflineStorageError()
-  if (typeof title !== 'string' || !title.trim() || title.length > 2000) throw new OfflineStorageError()
+  if (!isValidOfflineUuid(key)) throw new OfflineStorageError()
+  if (!isValidOfflineTitle(title, MAX_OFFLINE_TITLE_LENGTH)) throw new OfflineStorageError()
   const validated: Change = { key, title }
   if ('base' in raw && base !== undefined) {
     validated.base = validateRow(base)
@@ -90,8 +93,8 @@ function validateChange(raw: unknown): Change {
 export function validateDevice(value: unknown): Device {
   if (!isPlainObject(value)) throw new OfflineStorageError()
   const { workspace, rows, queue, updated } = value
-  if (typeof workspace !== 'string' || !workspace.trim()) throw new OfflineStorageError()
-  if (typeof updated !== 'number' || !Number.isFinite(updated) || updated < 0) throw new OfflineStorageError()
+  if (!isValidOfflineWorkspace(workspace)) throw new OfflineStorageError()
+  if (!isValidOfflineUpdated(updated)) throw new OfflineStorageError()
   if (!Array.isArray(rows) || !Array.isArray(queue)) throw new OfflineStorageError()
 
   const validRows: Row[] = []
@@ -234,7 +237,7 @@ async function load() {
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
   })
-  if (!data.workspace || typeof data.workspace !== 'string' || !data.workspace.trim() || !Array.isArray(data.rows)) {
+  if (!isValidOfflineWorkspace(data.workspace) || !Array.isArray(data.rows)) {
     throw new Error('Offline access unavailable. Verify your private workspace.')
   }
   let rows: Row[]

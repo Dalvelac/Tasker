@@ -87,15 +87,21 @@ test('corrupted local offline storage alerts immediately without crashing, synci
     title: 'Pending local draft',
     base: validRow,
   }
+  const validWorkspace = 'a'.repeat(64)
   const payloads = [
     { name: 'invalid JSON syntax', raw: '{broken-json' },
     { name: 'null root value', raw: 'null' },
     { name: 'invalid root object structure', raw: JSON.stringify({ workspace: '', rows: [], queue: [], updated: 1 }) },
-    { name: 'null queue entry mixed with valid pending change', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [validChange, null] }) },
-    { name: 'null cached row with unavailable snapshot refresh', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [null], queue: [] }), blockOfflineApi: true },
-    { name: 'invalid nested base record', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: { id: 'bad' } }] }) },
-    { name: 'invalid nested conflict record', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: validRow, conflict: { current: 42 } }] }) },
-    { name: 'invalid field types in row', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [{ ...validRow, priority: 'critical' }], queue: [] }) },
+    { name: 'non-hex workspace hash', raw: JSON.stringify({ workspace: 'w'.repeat(64), updated: 1000, rows: [validRow], queue: [] }) },
+    { name: '36-hyphen malformed UUID key', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [{ key: '-'.repeat(36), title: 'Unexpected draft from damaged key' }] }) },
+    { name: 'nil UUID key', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [{ key: '00000000-0000-0000-0000-000000000000', title: 'Nil UUID draft' }] }) },
+    { name: 'malformed base created_at timestamp', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edited cached title', base: { ...validRow, created_at: 'broken-date' } }] }) },
+    { name: 'impossible leap-day created_at timestamp', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [{ ...validRow, created_at: '2026-02-29 09:00:00' }], queue: [] }) },
+    { name: 'null queue entry mixed with valid pending change', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [validChange, null] }) },
+    { name: 'null cached row with unavailable snapshot refresh', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [null], queue: [] }), blockOfflineApi: true },
+    { name: 'invalid nested base record', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: { id: 'bad' } }] }) },
+    { name: 'invalid nested conflict record', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [validRow], queue: [{ key: validChange.key, title: 'Edit', base: validRow, conflict: { current: 42 } }] }) },
+    { name: 'invalid field types in row', raw: JSON.stringify({ workspace: validWorkspace, updated: 1000, rows: [{ ...validRow, priority: 'critical' }], queue: [] }) },
   ]
 
   const offlineRequests = []
@@ -203,7 +209,7 @@ test('corrupted offline storage remains recoverable while offline and refuses sy
 
   await page.context().setOffline(true)
   const corruptedOfflineRaw = JSON.stringify({
-    workspace: 'w'.repeat(64),
+    workspace: 'a'.repeat(64),
     updated: Date.now(),
     rows: [null],
     queue: [null],
