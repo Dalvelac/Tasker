@@ -19,6 +19,7 @@ test('review compares Markdown before writing and merges with grouped undo', asy
   await dialog.getByText(/Matching planner title/).waitFor()
   const action = dialog.getByLabel('Action for Readme.md')
   assert.equal(await action.inputValue(),'skip')
+  await dialog.getByRole('button',{name:'Apply 1 change'}).waitFor()
   await action.selectOption('merge')
   const list = () => api(page,'tasks?kind=vault&includeDone=true&sectionId='+vault.id)
   assert.equal((await list()).length,1)

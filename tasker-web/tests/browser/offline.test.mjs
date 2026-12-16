@@ -34,6 +34,7 @@ test('private offline list survives reload, replays a queue and isolates a stale
   if (process.env.TASKER_SHOTS) await page.screenshot({path:process.env.TASKER_SHOTS+'/offline.png'})
   await page.context().setOffline(false)
   await dialog.getByText(/Server · New server title/).waitFor()
+  await dialog.getByText('Offline tasks · 1 queued · 1 conflict',{exact:true}).waitFor()
   await until(() => api(page,'tasks/'+b.id), item => item.status === 'done')
   assert.equal((await api(page,'tasks/'+a.id)).title,'Revise memo')
   assert.equal((await api(page,'tasks/'+c.id)).title,'New server title')

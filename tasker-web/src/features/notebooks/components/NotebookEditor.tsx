@@ -1,6 +1,7 @@
 import { MarkdownPreview } from '../../../components/MarkdownPreview'
 import type { Task } from '../../tasks/types'
 import { fileName, notePath, noteWordCount } from '../utils'
+import { plural } from '../../../lib/format'
 
 interface NotebookEditorProps {
   draft: string
@@ -46,8 +47,8 @@ export function NotebookEditor({
           <div className="obsidian-vault__note-header">
             <div>
               <p className="obsidian-vault__label">
-                {isDirty ? 'Unsaved changes' : 'Saved'} · {noteWordCount(isEditing ? draft : (note.notes ?? ''))}{' '}
-                words
+                {isDirty ? 'Unsaved changes' : 'Saved'} ·{' '}
+                {plural(noteWordCount(isEditing ? draft : (note.notes ?? '')), 'word')}
               </p>
               <input
                 className="field obsidian-vault__name-input"

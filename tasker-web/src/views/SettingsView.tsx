@@ -18,6 +18,7 @@ import {
   type BackupImportResult,
 } from '../features/tasks/api'
 import type { Task } from '../features/tasks/types'
+import { plural } from '../lib/format'
 
 type SettingsTab = 'appearance' | 'layout' | 'config' | 'data'
 
@@ -141,7 +142,7 @@ export function SettingsView({
       a.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       setDataNotice(
-        `Exported ${backup.tables.sections.length} sections and ${backup.tables.tasks.length} tasks/notes.`,
+        `Exported ${plural(backup.tables.sections.length, 'section')} and ${plural(backup.tables.tasks.length, 'task/note', 'tasks/notes')}.`,
       )
       return true
     } catch (cause) {
@@ -152,18 +153,18 @@ export function SettingsView({
 
   function formatImportSummary(result: BackupImportResult) {
     if (result.mode === 'replace') {
-      return `Replaced workspace from backup: ${result.inserted.sections} sections, ${result.inserted.tasks} tasks/notes, ${result.inserted.tags} tags.`
+      return `Replaced workspace from backup: ${plural(result.inserted.sections, 'section')}, ${plural(result.inserted.tasks, 'task/note', 'tasks/notes')}, ${plural(result.inserted.tags, 'tag')}.`
     }
     const remappedTotal =
       Object.keys(result.remapped.sections).length +
       Object.keys(result.remapped.tasks).length +
       Object.keys(result.remapped.tags).length
     const parts = [
-      `Merged backup: inserted ${result.inserted.sections} sections, ${result.inserted.tasks} tasks/notes, ${result.inserted.tags} tags`,
-      `skipped ${result.skipped.sections} sections, ${result.skipped.tasks} tasks/notes, ${result.skipped.tags} tags`,
+      `Merged backup: inserted ${plural(result.inserted.sections, 'section')}, ${plural(result.inserted.tasks, 'task/note', 'tasks/notes')}, ${plural(result.inserted.tags, 'tag')}`,
+      `skipped ${plural(result.skipped.sections, 'section')}, ${plural(result.skipped.tasks, 'task/note', 'tasks/notes')}, ${plural(result.skipped.tags, 'tag')}`,
     ]
-    if (remappedTotal > 0) parts.push(`${remappedTotal} ID collision(s) safely remapped`)
-    if (result.conflicts.length > 0) parts.push(`${result.conflicts.length} conflict notice(s)`)
+    if (remappedTotal > 0) parts.push(`${plural(remappedTotal, 'ID collision')} safely remapped`)
+    if (result.conflicts.length > 0) parts.push(plural(result.conflicts.length, 'conflict notice'))
     return parts.join('; ') + '.'
   }
 
@@ -652,8 +653,10 @@ export function SettingsView({
               <div className="card card--pad">
                 <strong>Current workspace (will be replaced)</strong>
                 <p className="view-description">
-                  {pendingReplace.preview.current.sections} sections · {pendingReplace.preview.current.tasks} tasks ·{' '}
-                  {pendingReplace.preview.current.notes} notes · {pendingReplace.preview.current.tags} tags
+                  {plural(pendingReplace.preview.current.sections, 'section')} ·{' '}
+                  {plural(pendingReplace.preview.current.tasks, 'task')} ·{' '}
+                  {plural(pendingReplace.preview.current.notes, 'note')} ·{' '}
+                  {plural(pendingReplace.preview.current.tags, 'tag')}
                 </p>
               </div>
             )}
@@ -661,8 +664,10 @@ export function SettingsView({
               <div className="card card--pad">
                 <strong>Incoming backup snapshot</strong>
                 <p className="view-description">
-                  {pendingReplace.preview.incoming.sections} sections · {pendingReplace.preview.incoming.tasks} tasks ·{' '}
-                  {pendingReplace.preview.incoming.notes} notes · {pendingReplace.preview.incoming.tags} tags
+                  {plural(pendingReplace.preview.incoming.sections, 'section')} ·{' '}
+                  {plural(pendingReplace.preview.incoming.tasks, 'task')} ·{' '}
+                  {plural(pendingReplace.preview.incoming.notes, 'note')} ·{' '}
+                  {plural(pendingReplace.preview.incoming.tags, 'tag')}
                 </p>
               </div>
             )}

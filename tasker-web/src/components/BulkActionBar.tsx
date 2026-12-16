@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { Section } from '../features/sections/types'
 import type { BulkTaskAction } from '../features/tasks/api'
 import type { Task, TaskPriority } from '../features/tasks/types'
+import { plural } from '../lib/format'
 import { addDays, todayKey } from '../lib/dates'
 
 type BulkActionBarProps = {
@@ -143,7 +144,7 @@ export function BulkActionBar({ selectedTasks, sections, busy, onAction, onClear
           disabled={busy}
           type="button"
           onClick={() => {
-            if (window.confirm(`Delete ${count} selected tasks? You can undo or restore from Trash.`)) {
+            if (window.confirm(`Delete ${plural(count, 'selected task')}? You can undo or restore from Trash.`)) {
               void onAction('delete')
             }
           }}

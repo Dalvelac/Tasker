@@ -10,6 +10,7 @@ import type { Section } from '../features/sections/types'
 import type { Task, TaskInput, TaskPriority } from '../features/tasks/types'
 import { useSearch } from '../features/tasks/useSearch'
 import { addDays, todayKey } from '../lib/dates'
+import { plural } from '../lib/format'
 import { Dialog } from './Dialog'
 
 export type PaletteSubPage =
@@ -89,7 +90,7 @@ export function CommandPalette({
   const hasTarget = selectedCount > 0 || Boolean(focusedTask)
   const targetLabel =
     selectedCount > 0
-      ? `${selectedCount} selected task${selectedCount === 1 ? '' : 's'}`
+      ? plural(selectedCount, 'selected task')
       : focusedTask
         ? focusedTask.title
         : null
@@ -375,7 +376,7 @@ export function CommandPalette({
           id: `sec:${section.id}`,
           group: 'Sections',
           title: section.name,
-          subtitle: `${section.pending_count} pending${section.note_count ? ` · ${section.note_count} notes` : ''}`,
+          subtitle: `${section.pending_count} pending${section.note_count ? ` · ${plural(section.note_count, 'note')}` : ''}`,
           accent: section.color,
           score: base + frecencyBoost(`sec:${section.id}`, frecency),
           run: () => {

@@ -4,6 +4,7 @@ import { allocateUniqueImportPath, parseObsidianImport, type ImportedMarkdownNot
 import { getTask, listTasks } from '../features/tasks/api'
 import type { Task } from '../features/tasks/types'
 import { apiRequest } from '../lib/api'
+import { plural } from '../lib/format'
 import { useResource } from '../lib/useResource'
 import { Dialog } from './Dialog'
 
@@ -101,7 +102,7 @@ export function MarkdownReview({ files, sectionId, tasks, onClose, onSaved }: {
     })}
     {(error || failure) && <p role="alert">{error || failure}</p>}
     <button className="button button--primary" disabled={!changes.length || saving || !!failure} onClick={() => void save()}>
-      Apply {changes.length} changes
+      Apply {plural(changes.length, 'change')}
     </button>
   </Dialog>
 }

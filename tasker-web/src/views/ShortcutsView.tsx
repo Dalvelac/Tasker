@@ -14,6 +14,7 @@ import {
   type ActionId,
 } from '../features/actions/registry'
 import type { InteractionMode, KeybindingProfile } from '../features/config/types'
+import { plural } from '../lib/format'
 
 type ShortcutsViewProps = {
   profile: KeybindingProfile
@@ -215,7 +216,7 @@ export function ShortcutsView({
 
       {conflicts.length > 0 && (
         <div role="alert" className="card card--pad form-error">
-          <strong>{Math.ceil(conflicts.length / 2)} shortcut conflict(s) detected.</strong> Rebind or disable
+          <strong>{plural(Math.ceil(conflicts.length / 2), 'shortcut conflict')} detected.</strong> Rebind or disable
           conflicting entries below.
         </div>
       )}

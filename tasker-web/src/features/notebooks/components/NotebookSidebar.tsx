@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ObsidianDropzone } from '../../../components/ObsidianDropzone'
 import type { ObsidianImport } from '../../import/obsidian'
 import type { Section } from '../../sections/types'
+import { plural } from '../../../lib/format'
 
 interface NotebookSidebarProps {
   activeSectionId: number | null
@@ -72,7 +73,7 @@ export function NotebookSidebar({
               <span className="obsidian-vault__folder-accent" style={{ background: section.color }} />
               <span>
                 <strong>{section.name}</strong>
-                <small>{noteCounts.get(section.id) ?? 0} notes</small>
+                <small>{plural(noteCounts.get(section.id) ?? 0, 'note')}</small>
               </span>
             </button>
           ))

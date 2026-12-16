@@ -1,5 +1,6 @@
 import { useEffect, useEffectEvent, useState } from 'react'
 import { apiRequest } from '../lib/api'
+import { plural } from '../lib/format'
 import {
   disableDevice, enableDevice, observe, queueChange, readDevice, registerShell, resolveChange,
   synchronize, updateSnapshot, type Change, type Device, type Row,
@@ -126,7 +127,7 @@ export function OfflineTasks({ settings, refresh, tasks }: { tasks: unknown[]; s
 
   const pending = new Set(device.queue.map(c => c.base?.id))
   const summary = (online ? 'Offline tasks' : 'Offline') + ' · ' + device.queue.length + ' queued' +
-    (conflicts ? ' · ' + conflicts + ' conflicts' : '') + (error ? ' · check sync' : '')
+    (conflicts ? ' · ' + plural(conflicts, 'conflict') : '') + (error ? ' · check sync' : '')
   return <>
     <button className="button" onClick={() => setOpened(true)}>{summary}</button>
     {opened && <Dialog wide label="Offline tasks" onClose={() => setOpened(false)}>

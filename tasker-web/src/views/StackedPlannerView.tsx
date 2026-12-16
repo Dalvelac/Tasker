@@ -5,6 +5,7 @@ import { TaskCard } from '../components/TaskCard'
 import type { Section } from '../features/sections/types'
 import type { Task, TaskInput } from '../features/tasks/types'
 import { getHistoricalCompletedTasks, groupPlannerTasks } from '../features/tasks/utils'
+import { plural } from '../lib/format'
 
 const fallbackHistoryState: CompletedHistoryState = {
   offset: 0,
@@ -107,7 +108,7 @@ export function StackedPlannerView({
         <div className="card card--pad day-group" key={group.title}>
           <div className="day-group__title">
             <span>{group.title}</span>
-            <span>{group.items.length} tasks</span>
+            <span>{plural(group.items.length, 'task')}</span>
           </div>
           {group.days ? (
             <div className="planner-subdays">
@@ -115,7 +116,7 @@ export function StackedPlannerView({
                 <section className="planner-subday" key={day.key}>
                   <div className="planner-subday__title">
                     <span>{day.title}</span>
-                    <span>{day.items.length} tasks</span>
+                    <span>{plural(day.items.length, 'task')}</span>
                   </div>
                   {day.items.length === 0 ? (
                     <EmptyState title="Nothing scheduled" detail="This day is open." />
@@ -163,7 +164,7 @@ export function StackedPlannerView({
         <div className="card card--pad day-group" key="completed-history">
           <div className="day-group__title">
             <span>Completed history</span>
-            <span>{completedHistory.length} tasks</span>
+            <span>{plural(completedHistory.length, 'task')}</span>
           </div>
           {historyState.error && (
             <p role="alert" className="form-error">

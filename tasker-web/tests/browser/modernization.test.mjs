@@ -144,7 +144,7 @@ test('split-pane workspace, shortcuts conflict detection, settings JSON validati
   await page.goto('/#/shortcuts')
   await page.getByRole('button', { name: 'Rebind Quick add task' }).click()
   await page.keyboard.press('t') // conflicts with 'Schedule task for today'
-  await page.getByText(/shortcut conflict\(s\) detected/).waitFor()
+  await page.getByText(/1 shortcut conflict detected/).waitFor()
   await page.getByRole('button', { name: 'Reset defaults' }).click()
 
   // Settings: invalid config JSON rejected safely; Trash restores deleted task

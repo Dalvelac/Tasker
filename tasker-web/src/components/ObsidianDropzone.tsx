@@ -10,6 +10,7 @@ import {
   type ObsidianImport,
 } from '../features/import/obsidian'
 import { ImportConflictError } from '../features/notebooks/actionCore'
+import { plural } from '../lib/format'
 
 type ObsidianDropzoneProps = {
   title?: string
@@ -91,7 +92,7 @@ export function ObsidianDropzone({
         const skippedCount = next.skipped?.length ?? 0
         const doneCount = next.completed.length + skippedCount
         setMessage(
-          `${next.completed.length} of ${parsed.notes.length} files saved${skippedCount ? ` (${skippedCount} skipped)` : ''} in ${next.sectionName ?? title}${doneCount < parsed.notes.length ? '…' : '.'}`,
+          `${next.completed.length} of ${plural(parsed.notes.length, 'file')} saved${skippedCount ? ` (${skippedCount} skipped)` : ''} in ${next.sectionName ?? title}${doneCount < parsed.notes.length ? '…' : '.'}`,
         )
       }
       parsed.onProgress(progress)
@@ -125,7 +126,7 @@ export function ObsidianDropzone({
 
       clearCheckpoint(key)
       setRetryFiles([])
-      setMessage(nextMessage ?? `Imported ${parsed.notes.length} notes into "${parsed.sectionName}".`)
+      setMessage(nextMessage ?? `Imported ${plural(parsed.notes.length, 'note')} into "${parsed.sectionName}".`)
     } catch (err) {
       setMessage(err instanceof Error ? err.message : 'Could not import these notes.')
     } finally {
@@ -180,7 +181,7 @@ export function ObsidianDropzone({
           .join('; ')
         setPendingConflict({ files, parsed, key, progress, collisions })
         setMessage(
-          `Detected ${collisions.length} filename collision${collisions.length === 1 ? '' : 's'} (${summary}). Choose Keep both, Skip conflicts, or Replace.`,
+          `Detected ${plural(collisions.length, 'filename collision')} (${summary}). Choose Keep both, Skip conflicts, or Replace.`,
         )
         setIsImporting(false)
         setIsDragging(false)

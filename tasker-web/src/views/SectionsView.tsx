@@ -2,6 +2,7 @@ import { useState, type CSSProperties, type FormEvent } from 'react'
 import { ObsidianDropzone } from '../components/ObsidianDropzone'
 import type { ObsidianImport } from '../features/import/obsidian'
 import type { Section, SectionInput } from '../features/sections/types'
+import { plural } from '../lib/format'
 import { navigate, viewUrl } from '../app/routes'
 
 type SectionsViewProps = {
@@ -157,7 +158,7 @@ export function SectionsView({
                     </div>
                     <p className="section-card__meta">
                       {section.pending_count} pending
-                      {section.note_count > 0 ? ` · ${section.note_count} vault notes` : ''}
+                      {section.note_count > 0 ? ` · ${plural(section.note_count, 'vault note')}` : ''}
                     </p>
                     {section.description && <p className="view-description">{section.description}</p>}
                     <div className="inline-actions">

@@ -4,6 +4,7 @@ import { TaskForm } from '../components/TaskForm'
 import type { Section } from '../features/sections/types'
 import type { Task, TaskInput } from '../features/tasks/types'
 import { sortTasks } from '../features/tasks/utils'
+import { plural } from '../lib/format'
 
 type InboxViewProps = {
   shortcut: string | null
@@ -27,7 +28,7 @@ export function InboxView({ shortcut, onTriage, sections, tasks, selectedIds, on
         <div>
           <p className="view-eyebrow">Inbox</p>
           <h2 className="view-title">Quick capture</h2>
-          <p className="view-description">{inboxTasks.length} pending tasks without a final section.</p>
+          <p className="view-description">{plural(inboxTasks.length, 'pending task')} without a final section.</p>
         </div>
         {inboxTasks.length > 0 && <button className="button" onClick={onTriage}>Triage inbox {shortcut && <kbd>{shortcut}</kbd>}</button>}
       </div>
