@@ -18,6 +18,7 @@
     "lint": "npm --prefix tasker-web run lint",
     "test": "npm --prefix tasker-web test",
     "test:browser": "npm --prefix tasker-web run test:browser",
+    "test:docker": "node scripts/docker-smoke.mjs",
     "db:migrate": "node scripts/db-migrate.mjs",
     "db:migrate:remote": "node scripts/db-migrate.mjs --remote",
     "db:seed": "node scripts/db-seed.mjs",

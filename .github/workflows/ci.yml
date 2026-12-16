@@ -57,3 +57,20 @@ jobs:
 
       - name: Browser end-to-end tests
         run: npm run test:browser
+
+  docker-smoke:
+    name: Docker Build, Health & Persistence Smoke Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Run Docker Compose smoke test (fresh volume, healthcheck, restart, recreate, non-demo)
+        run: npm run test:docker

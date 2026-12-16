@@ -33,6 +33,7 @@ tasker-web/dist
 **/test-results
 *.log
 *.zip
+demo-seed.sql
 .DS_Store
 **/*.sqlite
 **/*.sqlite-wal

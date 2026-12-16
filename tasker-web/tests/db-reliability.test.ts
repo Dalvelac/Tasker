@@ -382,3 +382,20 @@ test('restore verifies full SQLite schema independently of schema_migrations whi
     afterLegacy.close()
   }
 })
+
+test('Dockerfile installs ca-certificates cleanly, preserves TLS validation, and Compose defaults to localhost', () => {
+  const repoRoot = new URL('../../', import.meta.url)
+  const dockerfile = readFileSync(new URL('Dockerfile', repoRoot), 'utf8')
+  const compose = readFileSync(new URL('docker-compose.yml', repoRoot), 'utf8')
+  const dockerignore = readFileSync(new URL('.dockerignore', repoRoot), 'utf8')
+
+  assert.match(dockerfile, /apt-get install -y --no-install-recommends ca-certificates/)
+  assert.match(dockerfile, /rm -rf \/var\/lib\/apt\/lists\/\*/)
+  assert.doesNotMatch(dockerfile, /NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*0/i)
+  assert.match(dockerfile, /HEALTHCHECK/)
+  assert.match(compose, /127\.0\.0\.1/)
+  assert.match(dockerignore, /\.wrangler/)
+  assert.match(dockerignore, /\.env/)
+  assert.match(dockerignore, /\.dev\.vars/)
+  assert.match(dockerignore, /\*\.sqlite/)
+})
