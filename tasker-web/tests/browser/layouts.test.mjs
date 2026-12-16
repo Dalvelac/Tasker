@@ -59,8 +59,10 @@ test('named layouts switch filtered panes and restore the active layout without 
 
 test('layouts duplicate, rename, delete and find a saved snapshot through the palette', async t => {
   const page = await visit(t, '#/today', {viewport:{width:375,height:760}})
+  await page.getByRole('heading', { name: 'Today Command Center', exact: true }).waitFor()
   await page.getByTitle('Workspace layouts', { exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'Workspace layouts' })
+  await dialog.waitFor()
   const name = dialog.getByLabel('Layout name')
   const click = label => dialog.getByRole('button', { name: label, exact: true }).click()
   await name.fill('Reading')
