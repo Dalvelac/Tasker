@@ -1,5 +1,6 @@
 import { navigationItems, routableViews, type ViewId } from '../../app/navigation.ts'
 import { shortcutStorageKey, type ShortcutAction } from '../shortcuts.ts'
+import { deriveAccentPalette } from './accent.ts'
 import type { TaskPriority, TaskStatus } from '../tasks/types'
 import type {
   DashboardWidgetId,
@@ -468,23 +469,19 @@ export function saveConfig(config: TaskerConfig) {
   }
 }
 
-function darkenHex(hex: string, amount = 0.14): string {
-  const clean = hex.replace('#', '')
-  const r = Math.max(0, Math.round(parseInt(clean.slice(0, 2), 16) * (1 - amount)))
-  const g = Math.max(0, Math.round(parseInt(clean.slice(2, 4), 16) * (1 - amount)))
-  const b = Math.max(0, Math.round(parseInt(clean.slice(4, 6), 16) * (1 - amount)))
-  return `#${[r, g, b].map((c) => c.toString(16).padStart(2, '0')).join('')}`
-}
-
 export function applyConfigToDocument(config: TaskerConfig) {
   if (typeof document === 'undefined') return
   const root = document.documentElement
+  const palette = deriveAccentPalette(config.accentColor, config.theme)
   root.dataset.theme = config.theme
   root.dataset.density = config.density
   root.dataset.sidebarDensity = config.sidebar.density
   root.dataset.fontScale = config.fontScale
-  root.style.setProperty('--accent', config.accentColor)
-  root.style.setProperty('--accent-hover', darkenHex(config.accentColor))
+  root.style.setProperty('--accent', palette.accent)
+  root.style.setProperty('--accent-hover', palette.hover)
+  root.style.setProperty('--accent-strong', palette.strong)
+  root.style.setProperty('--accent-fg', palette.fg)
+  root.style.setProperty('--accent-on-solid', palette.onSolid)
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (themeMeta) {
     themeMeta.content = config.theme === 'light' ? '#f4f6f9' : '#0b0f14'

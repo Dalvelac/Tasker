@@ -48,8 +48,8 @@
 }
 
 .sidebar-reopen-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--accent-strong);
+  color: var(--accent-fg);
 }
 
 .sidebar__brand {
@@ -130,7 +130,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent);
+  color: var(--accent-fg);
 }
 
 .sidebar__chevron-svg {
@@ -173,7 +173,7 @@
 .sidebar__button.is-active {
   border-color: var(--border);
   background: var(--card);
-  box-shadow: inset 2px 0 0 var(--accent);
+  box-shadow: inset 2px 0 0 var(--accent-strong);
   color: var(--text-primary);
   font-weight: 600;
 }
@@ -185,7 +185,7 @@
   width: 18px;
   height: 18px;
   flex: 0 0 18px;
-  color: var(--accent);
+  color: var(--accent-fg);
   font-family: var(--font-mono);
   font-size: 12px;
 }
@@ -206,7 +206,7 @@
 
 .inline-icon-label svg,
 .inline-icon-label .nav-icon-md {
-  color: var(--accent);
+  color: var(--accent-fg);
   flex: 0 0 auto;
 }
 
@@ -233,7 +233,7 @@
 
 .view-eyebrow {
   margin: 0 0 3px;
-  color: var(--accent);
+  color: var(--accent-fg);
   font-family: var(--font-mono);
   font-size: 11px;
   letter-spacing: 0.04em;

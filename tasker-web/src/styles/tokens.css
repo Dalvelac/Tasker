@@ -18,14 +18,22 @@
   --text-error: #ffb2b8;
   --accent: #38bdf8;
   --accent-hover: #0ea5e9;
-  --accent-soft: color-mix(in srgb, var(--accent) 13%, transparent);
-  --accent-subtle: color-mix(in srgb, var(--accent) 7%, transparent);
-  --accent-border: color-mix(in srgb, var(--accent) 48%, transparent);
-  --accent-ring: color-mix(in srgb, var(--accent) 34%, transparent);
+  --accent-strong: #38bdf8;
+  --accent-fg: #51c6f9;
+  --accent-on-solid: #0b0f14;
+  --accent-soft: color-mix(in srgb, var(--accent-strong) 13%, transparent);
+  --accent-soft-hover: color-mix(in srgb, var(--accent-strong) 20%, transparent);
+  --accent-subtle: color-mix(in srgb, var(--accent-strong) 7%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent-strong) 52%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent-strong) 34%, transparent);
   --success: #22c55e;
+  --success-fg: #22c55e;
   --warning: #f59e0b;
+  --warning-fg: #f59e0b;
   --danger: #ef4444;
+  --danger-fg: #f87171;
   --urgent: #f43f5e;
+  --urgent-fg: #fb7185;
   --inbox: #94a3b8;
   --heat-0: #161c26;
   --heat-1: #0e4429;
@@ -57,9 +65,18 @@
   --border-subtle: color-mix(in srgb, var(--border) 68%, transparent);
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #526074;
   --text-code: #0f172a;
-  --text-error: #dc2626;
+  --text-error: #b91c1c;
+  --accent-strong: #0284c7;
+  --accent-fg: #0369a1;
+  --accent-on-solid: #0b0f14;
+  --accent-border: color-mix(in srgb, var(--accent-strong) 62%, transparent);
+  --accent-ring: color-mix(in srgb, var(--accent-strong) 38%, transparent);
+  --success-fg: #15803d;
+  --warning-fg: #b45309;
+  --danger-fg: #b91c1c;
+  --urgent-fg: #be123c;
   --heat-0: #e2e8f0;
 }
 

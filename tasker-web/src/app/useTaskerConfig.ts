@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useLayoutEffect, useMemo, useState } from 'react'
 import { resolveEffectiveBindings, type ActionId } from '../features/actions/registry'
 import { applyConfigToDocument, loadConfig, saveConfig } from '../features/config/store'
 import type { KeybindingProfile, SmartWorkspace, TaskerConfig } from '../features/config/types'
@@ -27,7 +27,7 @@ export function useTaskerConfig(onSplitDisabled?: () => void) {
     [onSplitDisabled],
   )
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     applyConfigToDocument(config)
   }, [config])
 
