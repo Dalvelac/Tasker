@@ -50,7 +50,17 @@ test('offline API rejects malformed UUIDs, timestamps, revisions, and workspaces
   // Seed one valid task via offline API to test malformed edit submissions against it.
   const seed = await send({ key: crypto.randomUUID(), workspace: ws, title: 'Existing task' })
   assert.equal(seed.status, 201)
-  const seeded = (await seed.json()).data as { id: number; created_at: string; revision: number }
+  const createdTask = (await seed.json()).data as { id: number; undoToken?: string }
+  assert.equal(typeof createdTask.id, 'number')
+  // Fetch the persisted created_at and revision from SQLite so each malformed edit isolates a single invalid field.
+  const seeded = db.prepare('SELECT id, created_at, revision FROM tasks WHERE id=?').get(createdTask.id) as {
+    id: number
+    created_at: string
+    revision: number
+  }
+  assert.equal(typeof seeded.created_at, 'string')
+  assert.ok(seeded.created_at.length > 0)
+  assert.equal(seeded.revision, 0)
   const initialTaskCount = (db.prepare('SELECT COUNT(*) AS c FROM tasks').get() as { c: number }).c
   const initialChangeCount = (db.prepare('SELECT COUNT(*) AS c FROM task_changes').get() as { c: number }).c
 
@@ -86,4 +96,16 @@ test('offline API rejects malformed UUIDs, timestamps, revisions, and workspaces
     status: string
   }
   assert.deepEqual({ ...after }, { title: 'Existing task', revision: 0, status: 'pending' })
+
+  // Positive control: the exact same edit shape with valid persisted revision and created_at succeeds with { ok: true }.
+  const validEdit = await send({
+    workspace: ws,
+    key: crypto.randomUUID(),
+    id: seeded.id,
+    revision: seeded.revision,
+    created: seeded.created_at,
+    title: 'Confirmed valid edit',
+  })
+  assert.equal(validEdit.status, 200)
+  assert.equal((await validEdit.json()).data.ok, true)
 })
