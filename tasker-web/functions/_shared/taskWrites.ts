@@ -4,6 +4,12 @@ import { requestDay } from './planner';
 import { claimLegacyNotePath } from './notePaths';
 import { getNextRecurringDate } from './recurrence';
 import {
+  addCalendarDays,
+  clockMinutes,
+  effectiveTaskDurationMinutes,
+  MINUTES_PER_DAY,
+} from '../../shared/schedule';
+import {
   editableFields,
   snapshotSql,
   taskValues,
@@ -20,40 +26,91 @@ type SlotConflictRow = {
   date: string;
   start_time: string | null;
   end_time: string | null;
+  duration_minutes: number | null;
   is_all_day: number;
 };
-
-const clockMinutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
 
 const otherStartMinSql =
   '(CAST(substr(other.start_time, 1, 2) AS INTEGER) * 60 + CAST(substr(other.start_time, 4, 2) AS INTEGER))';
 const otherEndRawMinSql =
   '(CAST(substr(other.end_time, 1, 2) AS INTEGER) * 60 + CAST(substr(other.end_time, 4, 2) AS INTEGER))';
-const otherEndMinSql = `(CASE
+const otherDurationMinSql = `(CASE
   WHEN other.end_time IS NOT NULL AND ${otherEndRawMinSql} > ${otherStartMinSql}
-  THEN ${otherEndRawMinSql}
-  ELSE ${otherStartMinSql} + CASE WHEN other.duration_minutes IS NOT NULL AND other.duration_minutes > 0 THEN other.duration_minutes ELSE 30 END
+  THEN (${otherEndRawMinSql} - ${otherStartMinSql})
+  WHEN other.duration_minutes IS NOT NULL AND other.duration_minutes > 0
+  THEN other.duration_minutes
+  ELSE 30
 END)`;
+const otherRelStartMinSql = `(CAST(ROUND(julianday(other.date) - julianday(?)) AS INTEGER) * ${MINUTES_PER_DAY} + ${otherStartMinSql})`;
+const otherRelEndMinSql = `(${otherRelStartMinSql} + ${otherDurationMinSql})`;
 
-// Matches schedule.ts commitments(): active tasks (not deleted, notes, done, or cancelled)
-// on the same calendar day whose all-day flag or [start, end) interval overlaps [startMin, endMin).
-const slotConflictWhere = `other.id != ?
-  AND other.deleted = 0
-  AND other.kind != 'note'
-  AND other.status NOT IN ('done', 'cancelled')
-  AND other.date = ?
-  AND (
-    other.is_all_day = 1
-    OR (other.start_time IS NOT NULL AND ${otherStartMinSql} < ? AND ${otherEndMinSql} > ?)
-  )`;
+// Matches shared/schedule.ts taskIntervalOnDay(): detects half-open [start, end) overlap
+// across calendar-day boundaries (including overnight and multi-day durations) using:
+//   Branch 1: tight idx_tasks_date range [prevDate, maxEndDate] for same-day, all-day, and 1-day overnight tasks
+//   Branch 2: active-only idx_tasks_status scan for multi-day tasks (>1440m) starting before prevDate
+const slotConflictSubquery = `
+  SELECT other.id, other.title, other.date, other.start_time, other.end_time, other.duration_minutes, other.is_all_day
+  FROM tasks other
+  WHERE other.id != ?
+    AND other.deleted = 0
+    AND other.kind != 'note'
+    AND other.status NOT IN ('done', 'cancelled')
+    AND other.date >= ?
+    AND other.date <= ?
+    AND (
+      (other.is_all_day = 1 AND other.date >= ?)
+      OR (
+        other.is_all_day = 0
+        AND other.start_time IS NOT NULL
+        AND ${otherRelStartMinSql} < ?
+        AND ${otherRelEndMinSql} > ?
+      )
+    )
+  UNION ALL
+  SELECT other.id, other.title, other.date, other.start_time, other.end_time, other.duration_minutes, other.is_all_day
+  FROM tasks other
+  WHERE other.id != ?
+    AND other.deleted = 0
+    AND other.kind != 'note'
+    AND other.status IN ('pending', 'in_progress', 'postponed')
+    AND other.is_all_day = 0
+    AND other.date < ?
+    AND other.start_time IS NOT NULL
+    AND other.end_time IS NULL
+    AND other.duration_minutes > ${MINUTES_PER_DAY}
+    AND ${otherRelStartMinSql} < ?
+    AND ${otherRelEndMinSql} > ?
+`;
+
+function buildSlotConflictArgs(id: number, date: string, startMin: number, endMin: number): D1Value[] {
+  const prevDate = addCalendarDays(date, -1);
+  const maxEndDate = addCalendarDays(date, Math.floor((endMin - 1) / MINUTES_PER_DAY));
+  return [
+    // Branch 1: date window [prevDate, maxEndDate]
+    id,
+    prevDate,
+    maxEndDate,
+    date,
+    date,
+    endMin,
+    date,
+    startMin,
+    // Branch 2: multi-day active tasks starting before prevDate
+    id,
+    prevDate,
+    date,
+    endMin,
+    date,
+    startMin,
+  ];
+}
 
 async function findSlotConflicts(db: D1Database, args: D1Value[]) {
   const { results } = await db
     .prepare(
-      `SELECT other.id, other.title, other.date, other.start_time, other.end_time, other.is_all_day
-       FROM tasks other
-       WHERE ${slotConflictWhere}
-       ORDER BY other.is_all_day DESC, other.start_time ASC, other.id ASC
+      `SELECT id, title, date, start_time, end_time, duration_minutes, is_all_day
+       FROM (${slotConflictSubquery})
+       ORDER BY is_all_day DESC, date ASC, start_time ASC, id ASC
        LIMIT 5`,
     )
     .bind(...args)
@@ -61,7 +118,7 @@ async function findSlotConflicts(db: D1Database, args: D1Value[]) {
   return results;
 }
 
-function slotConflictResponse(date: string, start: string, end: string, conflicts: SlotConflictRow[]) {
+function slotConflictResponse(slotLabel: string, conflicts: SlotConflictRow[]) {
   const names = conflicts
     .slice(0, 2)
     .map((row) => row.title)
@@ -69,7 +126,7 @@ function slotConflictResponse(date: string, start: string, end: string, conflict
   const more = conflicts.length > 2 ? ` (+${conflicts.length - 2} more)` : '';
   return Response.json(
     {
-      error: `That time slot (${date} ${start}–${end}) is no longer available${names ? ` — conflicts with ${names}${more}` : ''}. Review the refreshed suggestions.`,
+      error: `That time slot (${slotLabel}) is no longer available${names ? ` — conflicts with ${names}${more}` : ''}. Review the refreshed suggestions.`,
       code: 'SLOT_CONFLICT',
       conflicts,
     },
@@ -205,7 +262,7 @@ export async function changeTask(
   if (mode === 'patch' && !editableFields.some((field) => field in input))
     return error('No task fields to update');
   let next: TaskValues = old;
-  let slotConflict: { date: string; start: string; end: string; args: D1Value[] } | null = null;
+  let slotConflict: { label: string; args: D1Value[] } | null = null;
   if (mode !== 'delete') {
     try {
       // Once the return day arrives, ordinary rescheduling should behave like any other pending task.
@@ -219,22 +276,25 @@ export async function changeTask(
       return error((cause as Error).message);
     }
     if (requireAvailable) {
-      if (next.kind === 'note' || next.is_all_day || !next.date || !next.start_time || !next.end_time)
-        return error('Suggested slots require a date, start time and end time');
+      const hasDuration = next.duration_minutes !== null && next.duration_minutes > 0;
+      if (next.kind === 'note' || next.is_all_day || !next.date || !next.start_time || (!next.end_time && !hasDuration))
+        return error('Suggested slots require a date, start time and end time or duration');
       if (next.status === 'done' || next.status === 'cancelled')
         return error('Completed or cancelled tasks cannot reserve a suggested slot', 409);
+      const startMin = clockMinutes(next.start_time);
+      const durationMin = effectiveTaskDurationMinutes(next);
+      const endMin = startMin + durationMin;
       slotConflict = {
-        date: next.date,
-        start: next.start_time,
-        end: next.end_time,
-        args: [id, next.date, clockMinutes(next.end_time), clockMinutes(next.start_time)],
+        label: next.end_time
+          ? `${next.date} ${next.start_time}–${next.end_time}`
+          : `${next.date} ${next.start_time} (${durationMin}m)`,
+        args: buildSlotConflictArgs(id, next.date, startMin, endMin),
       };
     }
     if (valueFields.every((key) => next[key] === old[key])) {
       if (slotConflict) {
         const existingConflicts = await findSlotConflicts(db, slotConflict.args);
-        if (existingConflicts.length > 0)
-          return slotConflictResponse(slotConflict.date, slotConflict.start, slotConflict.end, existingConflicts);
+        if (existingConflicts.length > 0) return slotConflictResponse(slotConflict.label, existingConflicts);
       }
       return json({ ok: true });
     }
@@ -245,7 +305,7 @@ export async function changeTask(
   const guard =
     'WHERE id=? AND revision=? AND deleted=0' +
     (receipt ? " AND created_at=? AND kind='task'" : '') +
-    (slotConflict ? ` AND NOT EXISTS (SELECT 1 FROM tasks other WHERE ${slotConflictWhere})` : '');
+    (slotConflict ? ` AND NOT EXISTS (${slotConflictSubquery})` : '');
   const current: D1Value[] = [
     ...(receipt ? [id, old.revision, receipt.created] : [id, old.revision]),
     ...(slotConflict ? slotConflict.args : []),
@@ -303,8 +363,7 @@ export async function changeTask(
     if (!batch[1].results.length) {
       if (slotConflict) {
         const conflicts = await findSlotConflicts(db, slotConflict.args);
-        if (conflicts.length > 0)
-          return slotConflictResponse(slotConflict.date, slotConflict.start, slotConflict.end, conflicts);
+        if (conflicts.length > 0) return slotConflictResponse(slotConflict.label, conflicts);
       }
       if (
         expected === null &&

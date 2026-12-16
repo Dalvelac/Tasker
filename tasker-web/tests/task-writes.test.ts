@@ -296,7 +296,8 @@ test('requireAvailable ignores deleted, completed, cancelled and note records an
   )
 
   // Midnight & date boundary checks:
-  // 23:45 with default 30m duration on day 1 blocks 23:30-23:55 on day 1, not 23:00-23:45 on day 1, and not 00:00-00:30 on day 2.
+  // 23:45 with default 30m duration on day 1 runs until 00:15 on day 2:
+  // blocks 23:30-23:55 on day 1 and 00:00-00:30 on day 2, allows 23:00-23:45 on day 1 and 00:15-00:45 on day 2.
   await create({ title: 'Late deploy', date, start_time: '23:45' })
   const lateOverlap = await create({ title: 'Late overlap', date })
   assert.equal(
@@ -311,6 +312,149 @@ test('requireAvailable ignores deleted, completed, cancelled and note records an
   assert.equal(
     (await h.patch(nextDayEarly.id, { date: nextDate, start_time: '00:00', end_time: '00:30', requireAvailable: true }, 0))
       .status,
+    409,
+  )
+  assert.equal(
+    (await h.patch(nextDayEarly.id, { date: nextDate, start_time: '00:15', end_time: '00:45', requireAvailable: true }, 0))
+      .status,
     200,
   )
+})
+
+test('requireAvailable enforces overnight and multi-day conflicts across calendar boundaries atomically', async (t) => {
+  const h = planner(t)
+  const create = async (body: object) => (await (await h.create(body)).json()).data as { id: number }
+
+  // 1. 23:30 + 90m blocks the next day until 01:00: 00:00-00:30 & 00:59-01:29 rejected, 01:00-01:30 accepted.
+  await create({ title: 'Overnight train', date: '2036-11-10', start_time: '23:30', duration_minutes: 90 })
+  const nextMorning = await create({ title: 'Next morning', date: '2036-11-09', duration_minutes: 30 })
+
+  for (const [start_time, end_time] of [
+    ['00:00', '00:30'],
+    ['00:59', '01:29'],
+  ]) {
+    const res = await h.patch(
+      nextMorning.id,
+      { date: '2036-11-11', start_time, end_time, preserveDeadline: true, requireAvailable: true },
+      0,
+    )
+    assert.equal(res.status, 409, `Expected overnight conflict for ${start_time}-${end_time}`)
+    const body = await res.json()
+    assert.equal(body.code, 'SLOT_CONFLICT')
+    assert.equal(h.row(nextMorning.id).revision, 0)
+    assert.equal(h.row(nextMorning.id).start_time, null)
+    assert.equal(
+      h.sql.prepare('SELECT COUNT(*) n FROM task_changes WHERE task_id = ?').get(nextMorning.id)?.n,
+      1, // only initial create receipt, no stray patch journal row
+    )
+  }
+
+  // Exact boundary 01:00-01:30 succeeds, preserves deadline, and undoes cleanly.
+  const okRes = await h.patch(
+    nextMorning.id,
+    { date: '2036-11-11', start_time: '01:00', end_time: '01:30', preserveDeadline: true, requireAvailable: true },
+    0,
+  )
+  assert.equal(okRes.status, 200)
+  const okBody = await okRes.json()
+  assert.equal(h.row(nextMorning.id).due_date, '2036-11-09')
+  assert.equal((await h.undo(okBody.data.undoToken)).status, 200)
+  assert.equal(h.row(nextMorning.id).start_time, null)
+  assert.equal(h.row(nextMorning.id).date, '2036-11-09')
+
+  // Intentional manual overlap without requireAvailable remains allowed.
+  const manual = await create({ title: 'Manual overnight overlap' })
+  assert.equal(
+    (await h.patch(manual.id, { date: '2036-11-11', start_time: '00:15', end_time: '00:45' }, 0)).status,
+    200,
+  )
+
+  // 2. Task ending exactly at midnight (23:30 + 30m) does NOT block 00:00 on the next day.
+  await create({ title: 'Ends at midnight', date: '2036-12-10', start_time: '23:30', duration_minutes: 30 })
+  const atMidnight = await create({ title: 'Midnight start' })
+  assert.equal(
+    (await h.patch(atMidnight.id, { date: '2036-12-11', start_time: '00:00', end_time: '00:30', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+
+  // 3. Multiple overlapping overnight commitments block until the latest spillover (01:30).
+  await create({ title: 'Shift A', date: '2036-10-10', start_time: '23:30', duration_minutes: 90 }) // ends 01:00
+  await create({ title: 'Shift B', date: '2036-10-10', start_time: '23:00', duration_minutes: 150 }) // ends 01:30
+  const afterShifts = await create({ title: 'Post-shift check' })
+  assert.equal(
+    (await h.patch(afterShifts.id, { date: '2036-10-11', start_time: '01:15', end_time: '01:45', requireAvailable: true }, 0))
+      .status,
+    409,
+  )
+  assert.equal(
+    (await h.patch(afterShifts.id, { date: '2036-10-11', start_time: '01:30', end_time: '02:00', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+
+  // 4. Month-end, Dec 31 -> Jan 1, and leap-year (2036-02-28 -> 02-29 -> 03-01) transitions.
+  for (const [startDay, nextDay] of [
+    ['2036-01-31', '2036-02-01'],
+    ['2036-12-31', '2037-01-01'],
+    ['2036-02-28', '2036-02-29'],
+    ['2036-02-29', '2036-03-01'],
+    ['2035-02-28', '2035-03-01'],
+  ]) {
+    await create({ title: `Boundary ${startDay}`, date: startDay, start_time: '23:30', duration_minutes: 90 })
+    const probe = await create({ title: `Probe ${nextDay}` })
+    assert.equal(
+      (await h.patch(probe.id, { date: nextDay, start_time: '00:30', end_time: '01:00', requireAvailable: true }, 0)).status,
+      409,
+      `Expected conflict across ${startDay} -> ${nextDay}`,
+    )
+    assert.equal(
+      (await h.patch(probe.id, { date: nextDay, start_time: '01:00', end_time: '01:30', requireAvailable: true }, 0)).status,
+      200,
+      `Expected 01:00 free across ${startDay} -> ${nextDay}`,
+    )
+  }
+
+  // 5. Multi-day duration (48h from 2036-05-10 22:00 -> ends 2036-05-12 22:00) blocks day 2 and day 3 until 22:00.
+  await create({ title: '48h maintenance', date: '2036-05-10', start_time: '22:00', duration_minutes: 2880 })
+  const day2Probe = await create({ title: 'Day 2 probe' })
+  assert.equal(
+    (await h.patch(day2Probe.id, { date: '2036-05-11', start_time: '12:00', end_time: '12:30', requireAvailable: true }, 0))
+      .status,
+    409,
+  )
+  const day3Probe = await create({ title: 'Day 3 probe' })
+  assert.equal(
+    (await h.patch(day3Probe.id, { date: '2036-05-12', start_time: '21:59', end_time: '22:29', requireAvailable: true }, 0))
+      .status,
+    409,
+  )
+  assert.equal(
+    (await h.patch(day3Probe.id, { date: '2036-05-12', start_time: '22:00', end_time: '22:30', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+
+  // 6. Completed, cancelled, deleted, note overnight records & prior-day all-day tasks do NOT block next day.
+  const del = await create({ title: 'Deleted overnight', date: '2036-06-10', start_time: '23:30', duration_minutes: 90 })
+  await h.remove(del.id)
+  await create({ title: 'Done overnight', date: '2036-06-10', start_time: '23:30', duration_minutes: 90, status: 'done' })
+  await create({ title: 'Cancelled overnight', date: '2036-06-10', start_time: '23:30', duration_minutes: 90, status: 'cancelled' })
+  await create({ title: 'Note overnight', kind: 'note', source_path: 'Overnight.md', date: '2036-06-10', start_time: '23:30', duration_minutes: 90 })
+  await create({ title: 'Prior all-day', date: '2036-06-10', is_all_day: true })
+  const juneNext = await create({ title: 'June 11 clear' })
+  assert.equal(
+    (await h.patch(juneNext.id, { date: '2036-06-11', start_time: '00:00', end_time: '00:30', requireAvailable: true }, 0))
+      .status,
+    200,
+  )
+
+  // 7. Simultaneous competing overnight + next-day requests: exactly one succeeds.
+  const overnightRacer = await create({ title: 'Overnight racer' })
+  const morningRacer = await create({ title: 'Morning racer' })
+  const [r1, r2] = await Promise.all([
+    h.patch(overnightRacer.id, { date: '2036-07-10', start_time: '23:30', duration_minutes: 90, requireAvailable: true }, 0),
+    h.patch(morningRacer.id, { date: '2036-07-11', start_time: '00:15', end_time: '00:45', requireAvailable: true }, 0),
+  ])
+  assert.deepEqual([r1.status, r2.status].sort(), [200, 409])
 })

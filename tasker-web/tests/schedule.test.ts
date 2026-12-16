@@ -70,3 +70,60 @@ test('completed, cancelled and note records do not block suggestions, while all-
     [['01:00', '01:30']],
   )
 })
+
+test('overnight and multi-day tasks clip onto subsequent calendar days across month, leap-year, year, and DST boundaries', () => {
+  // 23:30 + 90m blocks next day until 01:00; 00:59 conflicts, 01:00 is free.
+  const train = task(100, { date: '2036-11-10', start_time: '23:30', end_time: null, duration_minutes: 90 })
+  const candidate = task(101, { date: '2036-11-11', duration_minutes: 30 })
+  const busyNextDay = commitments([train, candidate], [], '2036-11-11')
+  assert.deepEqual(busyNextDay, [{ task: 100, start: 0, end: 60 }])
+  assert.deepEqual(
+    suggest([train, candidate], busyNextDay, '2036-11-11', '00:00', '02:00', 0).map((s) => [s.start, s.end]),
+    [['01:00', '01:30']],
+  )
+
+  // Task ending exactly at midnight (23:30 + 30m) does NOT block 00:00 on the next day.
+  const exactMidnight = task(102, { date: '2036-11-10', start_time: '23:30', end_time: null, duration_minutes: 30 })
+  assert.deepEqual(commitments([exactMidnight], [], '2036-11-11'), [])
+  assert.deepEqual(commitments([exactMidnight], [], '2036-11-10'), [{ task: 102, start: 1410, end: 1440 }])
+
+  // Multiple overlapping overnight commitments report conflicts and push suggestions past the latest end.
+  const secondOvernight = task(103, { date: '2036-11-10', start_time: '23:00', end_time: null, duration_minutes: 150 })
+  const multiBusy = commitments([train, secondOvernight, candidate], [], '2036-11-11')
+  assert.deepEqual([...conflicts(multiBusy)].sort((a, b) => a - b), [100, 103])
+  assert.deepEqual(
+    suggest([train, secondOvernight, candidate], multiBusy, '2036-11-11', '00:00', '03:00', 0).map((s) => [s.start, s.end]),
+    [['01:30', '02:00']],
+  )
+
+  // Calendar boundaries: month-end, year-end, leap year (2036-02-28 -> 02-29 -> 03-01), non-leap (2035-02-28 -> 03-01), DST days.
+  const boundaries: Array<[string, string]> = [
+    ['2036-01-31', '2036-02-01'],
+    ['2036-02-28', '2036-02-29'],
+    ['2036-02-29', '2036-03-01'],
+    ['2035-02-28', '2035-03-01'],
+    ['2036-03-08', '2036-03-09'],
+    ['2036-11-01', '2036-11-02'],
+    ['2036-12-31', '2037-01-01'],
+  ]
+  for (const [startDay, nextDay] of boundaries) {
+    const overnight = task(200, { date: startDay, start_time: '23:30', end_time: null, duration_minutes: 90 })
+    assert.deepEqual(commitments([overnight], [], nextDay), [{ task: 200, start: 0, end: 60 }], `${startDay} -> ${nextDay}`)
+  }
+
+  // Multi-day duration (48h starting 2036-11-10 22:00 -> ends 2036-11-12 22:00).
+  const multiDay = task(300, { date: '2036-11-10', start_time: '22:00', end_time: null, duration_minutes: 2880 })
+  assert.deepEqual(commitments([multiDay], [], '2036-11-10'), [{ task: 300, start: 1320, end: 1440 }])
+  assert.deepEqual(commitments([multiDay], [], '2036-11-11'), [{ task: 300, start: 0, end: 1440 }])
+  assert.deepEqual(commitments([multiDay], [], '2036-11-12'), [{ task: 300, start: 0, end: 1320 }])
+  assert.deepEqual(commitments([multiDay], [], '2036-11-13'), [])
+
+  // Completed, cancelled, note overnight tasks and prior-day all-day tasks do not bleed into the next day.
+  const ignored = [
+    task(401, { date: '2036-11-10', start_time: '23:30', end_time: null, duration_minutes: 90, status: 'done' }),
+    task(402, { date: '2036-11-10', start_time: '23:30', end_time: null, duration_minutes: 90, status: 'cancelled' }),
+    task(403, { date: '2036-11-10', start_time: '23:30', end_time: null, duration_minutes: 90, kind: 'note' }),
+    task(404, { date: '2036-11-10', is_all_day: 1 }),
+  ]
+  assert.deepEqual(commitments(ignored, [], '2036-11-11'), [])
+})

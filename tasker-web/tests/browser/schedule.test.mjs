@@ -198,3 +198,67 @@ test('external Google Calendar busy events block suggestions and keep read-only 
   await slot.click()
   await until(() => api(page, 'tasks/' + id), row => row.start_time === '10:30' && row.end_time === '11:00')
 })
+
+test('Quick Add overnight task blocks next-day midnight suggestions until its spillover ends', async t => {
+  const page = await visit(t, '#/inbox')
+  await page.getByRole('heading', { name: 'Quick capture' }).waitFor()
+  const candidate = await api(page, 'tasks', 'POST', {
+    title: 'Renew staging certificate', date: '2036-11-10', priority: 'high', duration_minutes: 25,
+  })
+  await page.reload()
+  await page.getByRole('heading', { name: 'Quick capture' }).waitFor()
+
+  // Create overnight task through real natural-language Quick Add
+  await page.keyboard.press('c')
+  const modal = page.getByRole('dialog', { name: 'Quick add task' })
+  await modal.getByLabel('Title').fill('Overnight train 2036-11-10 23:30 90m')
+  await modal.getByRole('button', { name: 'Add task' }).click()
+  await modal.waitFor({ state: 'hidden' })
+
+  await page.goto('/#/plan')
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill('2036-11-11')
+  await page.getByLabel('Work starts').fill('00:00')
+
+  // Midnight 00:00 must NOT be offered because Overnight train occupies 00:00-01:00
+  assert.equal(
+    await page.getByRole('button', { name: 'Schedule Renew staging certificate at 00:00' }).isVisible(),
+    false,
+  )
+  const firstFree = page.getByRole('button', { name: 'Schedule Renew staging certificate at 01:00' })
+  await firstFree.waitFor()
+  await firstFree.click()
+
+  const updated = await until(() => api(page, 'tasks/' + candidate.id), row => row.start_time === '01:00')
+  assert.deepEqual([updated.date, updated.end_time, updated.due_date], ['2036-11-11', '01:25', '2036-11-10'])
+
+  // Undo restores original schedule cleanly
+  await page.keyboard.press('Control+z')
+  await until(() => api(page, 'tasks/' + candidate.id), row => row.start_time === null && row.date === '2036-11-10')
+})
+
+test('stale midnight suggestion is rejected and refreshed when an overnight task is created elsewhere', async t => {
+  const page = await visit(t, '#/plan')
+  const candidate = await api(page, 'tasks', 'POST', {
+    title: 'Midnight deploy check', date: '2036-11-11', priority: 'urgent', duration_minutes: 30,
+  })
+  await page.reload()
+  await page.locator('summary').filter({ hasText: 'Suggested times' }).click()
+  await page.getByLabel('Planning date').fill('2036-11-11')
+  await page.getByLabel('Work starts').fill('00:00')
+  const staleSlot = page.getByRole('button', { name: 'Schedule Midnight deploy check at 00:00' })
+  await staleSlot.waitFor()
+
+  // Another client creates an overnight task on the previous evening that spills until 01:00
+  await api(page, 'tasks', 'POST', {
+    title: 'Overnight train', date: '2036-11-10', start_time: '23:30', duration_minutes: 90,
+  })
+
+  await staleSlot.click()
+  const status = page.locator('.calendar-connect [role=status]')
+  await status.waitFor()
+  assert.match(await status.innerText(), /no longer available|conflicts with Overnight train/i)
+  assert.equal((await api(page, 'tasks/' + candidate.id)).start_time, null)
+  assert.equal(await staleSlot.isVisible(), false)
+  await page.getByRole('button', { name: 'Schedule Midnight deploy check at 01:00' }).waitFor()
+})

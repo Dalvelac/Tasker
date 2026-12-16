@@ -1,12 +1,11 @@
 import { isActionable } from '../../../shared/planner.ts'
+import { clockMinutes, MINUTES_PER_DAY, taskIntervalOnDay } from '../../../shared/schedule.ts'
 import type { Task } from '../tasks/types'
-import { getTaskDurationMinutes } from '../tasks/utils.ts'
 import { firstDay, forDay, lastDay, type Commitment } from './google.ts'
 
 type Interval = { start: number; end: number; task?: number }
 export type Suggestion = { task: Task; start: string; end: string }
 const weight = { urgent: 0, high: 1, normal: 2, low: 3 }
-const minutes = (clock: string) => Number(clock.slice(0,2)) * 60 + Number(clock.slice(3,5))
 const clock = (value: number) => String(Math.floor(value / 60)).padStart(2, '0') + ':' + String(value % 60).padStart(2, '0')
 const localMinute = (stamp: string) => {
   const d = new Date(stamp)
@@ -16,17 +15,13 @@ const localMinute = (stamp: string) => {
 export function commitments(tasks: Task[], events: Commitment[], date: string): Interval[] {
   const result: Interval[] = []
   for (const task of tasks) {
-    if (task.date !== date || task.status === 'cancelled' || task.status === 'done' || task.kind === 'note') continue
-    if (task.is_all_day) result.push({ task: task.id, start: 0, end: 1440 })
-    else if (task.start_time) {
-      const start = minutes(task.start_time)
-      result.push({ task: task.id, start, end: start + (getTaskDurationMinutes(task) || 30) })
-    }
+    const interval = taskIntervalOnDay(task, date)
+    if (interval) result.push({ task: task.id, start: interval.start, end: interval.end })
   }
   for (const event of forDay(events, date)) {
     if (!event.busy) continue
     const start = event.allDay || firstDay(event) !== date ? 0 : Math.floor(localMinute(event.start))
-    const end = event.allDay || lastDay(event) !== date ? 1440 : Math.ceil(localMinute(event.end)) || 1440
+    const end = event.allDay || lastDay(event) !== date ? MINUTES_PER_DAY : Math.ceil(localMinute(event.end)) || MINUTES_PER_DAY
     result.push({ start, end })
   }
   return result.sort((a,b) => a.start - b.start || b.end - a.end)
@@ -46,8 +41,8 @@ export function conflicts(ordered: Interval[]) {
 }
 
 export function suggest(tasks: Task[], busy: Interval[], date: string, from: string, until: string, earliest: number) {
-  const start = Math.max(minutes(from), earliest)
-  const end = minutes(until)
+  const start = Math.max(clockMinutes(from), earliest)
+  const end = clockMinutes(until)
   if (!(start < end)) return []
   const candidates = tasks.filter(t => t.type === 'task' && !t.is_all_day && !t.start_time && !t.end_time &&
     !t.day_period && (!t.date || t.date <= date) && isActionable(t, date))
