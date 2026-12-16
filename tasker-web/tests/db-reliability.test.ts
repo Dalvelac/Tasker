@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -12,12 +14,21 @@ import {
   runMigrationPlan,
 } from '../../scripts/db-migrate.mjs'
 import { restoreLocal } from '../../scripts/db-restore.mjs'
+import { buildSeedSql } from '../../scripts/db-seed.mjs'
+import {
+  VAULT_NOTES_QUERY,
+  apiJson,
+  seedAndVerifyDemoWorkspace,
+  verifyDemoPersistence,
+  verifyEmptyWorkspace,
+} from '../../scripts/docker-smoke.mjs'
 import {
   acquireProcessLock,
   findLocalD1Sqlite,
   processLockPathForDir,
 } from '../../scripts/lib.mjs'
-import { readProjectFile } from './support/functionHarness.ts'
+import type { AppContext } from '../functions/_shared/db.ts'
+import { loadFunction, readProjectFile, sqliteBinding } from './support/functionHarness.ts'
 
 function makeTempPersist(t: { after: (fn: () => void) => void }) {
   const root = mkdtempSync(join(tmpdir(), 'tasker-db-reliability-'))
@@ -398,4 +409,85 @@ test('Dockerfile installs ca-certificates cleanly, preserves TLS validation, and
   assert.match(dockerignore, /\.env/)
   assert.match(dockerignore, /\.dev\.vars/)
   assert.match(dockerignore, /\*\.sqlite/)
+})
+
+test('docker-smoke verification helpers query vault notes with includeDone=true and validate persistence and empty workspaces', async (t) => {
+  assert.equal(VAULT_NOTES_QUERY, '/api/tasks?kind=vault&summary=true&includeDone=true')
+
+  type Handler = (context: AppContext) => Promise<Response>
+  const sectionsApi = loadFunction<{ onRequestGet: Handler }>('functions/api/sections/index.ts')
+  const tasksApi = loadFunction<{ onRequestGet: Handler; onRequestPost: Handler }>('functions/api/tasks/index.ts')
+  const taskByIdApi = loadFunction<{ onRequestGet: Handler }>('functions/api/tasks/[id]/index.ts')
+  const tagsApi = loadFunction<{ onRequestGet: Handler; onRequestPost: Handler }>('functions/api/tags.ts')
+
+  const schemaSql = readProjectFile('schema.sql')
+  const seedSql = buildSeedSql({ baseDate: new Date('2027-01-15T12:00:00Z') })
+  let db = new DatabaseSync(':memory:')
+  db.exec(schemaSql)
+  db.exec(seedSql)
+  t.after(() => db.close())
+
+  const server = createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const chunks: Buffer[] = []
+      for await (const chunk of req) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+      const rawBody = chunks.length ? Buffer.concat(chunks) : undefined
+      const headers = new Headers()
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === 'string') headers.set(k, v)
+      }
+      const webReq = new Request(url.toString(), {
+        method: req.method,
+        headers,
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : rawBody,
+      })
+      const ctx: AppContext = { env: { DB: sqliteBinding(db) }, request: webReq }
+      let webRes: Response
+      if (url.pathname === '/api/sections' && req.method === 'GET') {
+        webRes = await sectionsApi.onRequestGet(ctx)
+      } else if (url.pathname === '/api/tasks' && req.method === 'GET') {
+        webRes = await tasksApi.onRequestGet(ctx)
+      } else if (url.pathname === '/api/tasks' && req.method === 'POST') {
+        webRes = await tasksApi.onRequestPost(ctx)
+      } else if (/^\/api\/tasks\/\d+$/.test(url.pathname) && req.method === 'GET') {
+        const id = url.pathname.split('/').pop()!
+        webRes = await taskByIdApi.onRequestGet({ ...ctx, params: { id } })
+      } else if (url.pathname === '/api/tags' && req.method === 'GET') {
+        webRes = await tagsApi.onRequestGet(ctx)
+      } else if (url.pathname === '/api/tags' && req.method === 'POST') {
+        webRes = await tagsApi.onRequestPost(ctx)
+      } else {
+        webRes = new Response(JSON.stringify({ error: 'Not found' }), { status: 404 })
+      }
+      res.writeHead(webRes.status, { 'Content-Type': 'application/json' })
+      res.end(await webRes.text())
+    } catch (cause) {
+      res.writeHead(500, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause) }))
+    }
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())))
+  const { port } = server.address() as AddressInfo
+  const baseUrl = `http://127.0.0.1:${port}`
+
+  // Confirm existing active-task API semantics remain unchanged while smoke query sees all seeded notes
+  const withoutIncludeDone = await apiJson(baseUrl, '/api/tasks?kind=vault&summary=true')
+  assert.equal(withoutIncludeDone.length, 0)
+  const withIncludeDone = await apiJson(baseUrl, VAULT_NOTES_QUERY)
+  assert.ok(withIncludeDone.length >= 4)
+
+  // Seed + create smoke task/note/tag, then verify persistence across idempotent re-seeding
+  const state = await seedAndVerifyDemoWorkspace(baseUrl)
+  await verifyDemoPersistence(baseUrl, state, 'restart')
+  db.exec(seedSql) // Simulate container recreation with TASKER_SEED_DEMO=1
+  await verifyDemoPersistence(baseUrl, state, 'recreate')
+
+  // Fresh non-demo workspace (TASKER_SEED_DEMO=0)
+  db.close()
+  db = new DatabaseSync(':memory:')
+  db.exec(schemaSql)
+  await verifyEmptyWorkspace(baseUrl)
 })
