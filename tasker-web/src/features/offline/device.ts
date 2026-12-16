@@ -328,6 +328,11 @@ export function resolveChange(workspace: string, key: string, copy: boolean) {
   })
 }
 
+function isConfirmedSyncResult(result: unknown, isEdit: boolean): boolean {
+  if (!isPlainObject(result)) return false
+  return isEdit ? result.ok === true : isValidOfflineTaskId(result.id)
+}
+
 // Hold a same-origin Web Lock through ack persistence and reverify expected raw
 // storage across every async boundary. A crashed tab or interrupted ack leaves an
 // immutable sent payload, so retry replays the identical server receipt safely.
@@ -352,8 +357,9 @@ export function synchronize() {
       session.commit(sentDevice)
       device = sentDevice
 
+      let confirmation: unknown
       try {
-        await apiRequest('/api/offline', {
+        confirmation = await apiRequest<unknown>('/api/offline', {
           method: 'POST', signal: AbortSignal.timeout(15000),
           body: JSON.stringify({
             workspace: device.workspace, key: change.key, id: change.base?.id,
@@ -378,6 +384,9 @@ export function synchronize() {
 
       // Stop before fetching a refresh or acknowledging if storage changed while POST was in flight.
       session.verify()
+      if (!isConfirmedSyncResult(confirmation, Boolean(change.base))) {
+        throw new Error('Server did not confirm saving this offline change. Your local draft was kept for retry.')
+      }
       // Acknowledge only once we can also replace the cached projection without overwriting external changes.
       const refreshed = await load()
       session.verify()

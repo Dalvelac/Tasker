@@ -560,3 +560,65 @@ test('malformed server offline snapshot preserves valid local queue without trig
   assert.equal(await page.getByRole('button', { name: 'Clear corrupted copy' }).count(), 0)
   assert.equal(await page.evaluate(() => localStorage.getItem('tasker.offline.v1')), beforeRaw)
 })
+
+test('unconfirmed 204 and empty 200 POST responses preserve queued drafts and succeed on healthy retry', async t => {
+  const page = await visit(t, '#/settings')
+  const existing = await api(page, 'tasks', 'POST', { title: 'Edit confirmation target' })
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: 'Enable offline tasks' }).click()
+  await page.getByRole('button', { name: /Offline tasks · 0 queued/ }).click()
+
+  const dialog = page.getByRole('dialog', { name: 'Offline tasks' })
+  await dialog.getByLabel('Offline task title').fill('Must survive unconfirmed responses')
+  await dialog.getByRole('button', { name: 'Queue task' }).click()
+  await dialog.getByText('Offline tasks · 1 queued', { exact: true }).waitFor()
+
+  const createKey = await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue[0].key)
+
+  // 1. Simulate HTTP 204 empty response on POST /api/offline
+  await page.route('**/api/offline', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    return route.fulfill({ status: 204, body: '' })
+  })
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByRole('alert').filter({ hasText: /did not confirm/i }).waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue.length), 1)
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue[0].key), createKey)
+  assert.equal((await api(page, 'tasks?kind=planner')).some(item => item.title === 'Must survive unconfirmed responses'), false)
+
+  // 2. Simulate HTTP 200 empty JSON object {} on POST /api/offline
+  await page.unroute('**/api/offline')
+  await page.route('**/api/offline', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+  })
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByRole('alert').filter({ hasText: /did not confirm/i }).waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue.length), 1)
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue[0].key), createKey)
+
+  // 3. Healthy retry saves the preserved draft cleanly and drains the queue
+  await page.unroute('**/api/offline')
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByText('Offline tasks · 0 queued', { exact: true }).waitFor()
+  assert.equal((await api(page, 'tasks?kind=planner')).some(item => item.title === 'Must survive unconfirmed responses'), true)
+
+  // 4. Queued edit/completion receiving HTTP 200 {} (missing ok: true) also preserves the draft and succeeds on retry
+  await dialog.locator('.offline-row').filter({ hasText: 'Edit confirmation target' }).getByRole('button', { name: 'Complete' }).click()
+  await dialog.getByText('Offline tasks · 1 queued', { exact: true }).waitFor()
+  const editKey = await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue[0].key)
+
+  await page.route('**/api/offline', route => {
+    if (route.request().method() !== 'POST') return route.continue()
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+  })
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByRole('alert').filter({ hasText: /did not confirm/i }).waitFor()
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('tasker.offline.v1')).queue[0].key), editKey)
+  assert.equal((await api(page, 'tasks/' + existing.id)).status, 'pending')
+
+  await page.unroute('**/api/offline')
+  await dialog.getByRole('button', { name: 'Sync now' }).click()
+  await dialog.getByText('Offline tasks · 0 queued', { exact: true }).waitFor()
+  assert.equal((await api(page, 'tasks/' + existing.id)).status, 'done')
+})

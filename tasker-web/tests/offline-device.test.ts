@@ -495,7 +495,7 @@ test('in-flight sync, snapshot refresh, and enablement detect external corruptio
         methods.push(method)
         if (method === 'POST') {
           env.setRaw(damagedDraft)
-          return jsonResponse({ ok: true })
+          return jsonResponse({ id: 101, undoToken: 'sync-1' }, 201)
         }
         return jsonResponse(listPayload)
       },
@@ -523,7 +523,7 @@ test('in-flight sync, snapshot refresh, and enablement detect external corruptio
       onFetch: async (_url, init) => {
         const method = init?.method ?? 'GET'
         methods.push(method)
-        if (method === 'POST') return jsonResponse({ ok: true })
+        if (method === 'POST') return jsonResponse({ id: 101, undoToken: 'sync-1' }, 201)
         getCount += 1
         if (getCount === 2) env.setRaw(damagedDraft)
         return jsonResponse(listPayload)
@@ -671,7 +671,7 @@ test('in-flight sync preserves externally replaced snapshots, removals, backups,
     let getCount = 0
     const env = installBrowserStorage(initial, {
       onFetch: async (_url, init) => {
-        if (init?.method === 'POST') return jsonResponse({ ok: true })
+        if (init?.method === 'POST') return jsonResponse({ id: 101, undoToken: 'sync-1' }, 201)
         getCount += 1
         return jsonResponse({ workspace: getCount === 1 ? ws : 'b'.repeat(64), rows: [sampleRow()] })
       },
@@ -703,33 +703,145 @@ test('in-flight sync preserves externally replaced snapshots, removals, backups,
     }
   }
 
-  // Normal multi-item synchronization succeeds cleanly and drains queue
+  // Normal multi-item synchronization (create + edit) succeeds cleanly and drains queue
   {
     const initial = JSON.stringify(sampleDevice({
       queue: [
         { key: VALID_KEY_1, title: 'First legitimate task' },
-        { key: VALID_KEY_2, title: 'Second legitimate task' },
+        { key: VALID_KEY_2, title: 'Edited existing task', base: sampleRow({ id: 10 }), done: true },
       ],
     }))
     const postedTitles: string[] = []
     const env = installBrowserStorage(initial, {
       onFetch: async (_url, init) => {
         if (init?.method === 'POST') {
-          const body = JSON.parse(String(init.body)) as { title: string }
+          const body = JSON.parse(String(init.body)) as { id?: number; title: string }
           postedTitles.push(body.title)
-          return jsonResponse({ ok: true })
+          return body.id === undefined
+            ? jsonResponse({ id: 101, undoToken: 'sync-create' }, 201)
+            : jsonResponse({ ok: true, undoToken: 'sync-edit' })
         }
         return jsonResponse(listPayload)
       },
     })
     try {
       await synchronize()
-      assert.deepEqual(postedTitles, ['First legitimate task', 'Second legitimate task'])
+      assert.deepEqual(postedTitles, ['First legitimate task', 'Edited existing task'])
       const after = parseDevice(env.getRaw()!)
       assert.equal(after.queue.length, 0)
       assert.equal(after.rows[0].title, 'Fresh server row')
     } finally {
       env.restore()
     }
+  }
+})
+
+test('synchronize preserves queued drafts and idempotency keys when server returns unconfirmed 200/204 responses', async () => {
+  const ws = 'a'.repeat(64)
+  const listPayload = { workspace: ws, rows: [sampleRow({ id: 10, title: 'Existing task' })] }
+
+  const unconfirmedCreateResponses = [
+    () => new Response(null, { status: 204 }),
+    () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    () => jsonResponse({}),
+    () => jsonResponse({ ok: true }),
+    () => jsonResponse({ id: 0 }),
+    () => jsonResponse(null),
+  ]
+
+  for (const makeResponse of unconfirmedCreateResponses) {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [
+        { key: VALID_KEY_1, title: 'Unconfirmed create draft' },
+        { key: VALID_KEY_2, title: 'Second queued draft' },
+      ],
+    }))
+    let postCount = 0
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        if (init?.method === 'POST') {
+          postCount += 1
+          return makeResponse()
+        }
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(
+        () => synchronize(),
+        err => !(err instanceof OfflineStorageError) && /did not confirm/i.test(String(err)),
+      )
+      assert.equal(postCount, 1, 'Must stop before sending subsequent queued changes')
+      const preserved = parseDevice(env.getRaw()!)
+      assert.deepEqual(
+        preserved.queue.map(c => [c.key, c.title, c.sent]),
+        [
+          [VALID_KEY_1, 'Unconfirmed create draft', true],
+          [VALID_KEY_2, 'Second queued draft', undefined],
+        ],
+      )
+    } finally {
+      env.restore()
+    }
+  }
+
+  const unconfirmedEditResponses = [
+    () => new Response(null, { status: 204 }),
+    () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    () => jsonResponse({}),
+    () => jsonResponse({ id: 10 }),
+    () => jsonResponse({ ok: false }),
+  ]
+
+  for (const makeResponse of unconfirmedEditResponses) {
+    const initial = JSON.stringify(sampleDevice({
+      queue: [{ key: VALID_KEY_1, title: 'Edited title', base: sampleRow({ id: 10 }), done: true }],
+    }))
+    const env = installBrowserStorage(initial, {
+      onFetch: async (_url, init) => {
+        if (init?.method === 'POST') return makeResponse()
+        return jsonResponse(listPayload)
+      },
+    })
+    try {
+      await assert.rejects(
+        () => synchronize(),
+        err => !(err instanceof OfflineStorageError) && /did not confirm/i.test(String(err)),
+      )
+      const preserved = parseDevice(env.getRaw()!)
+      assert.equal(preserved.queue.length, 1)
+      assert.equal(preserved.queue[0].key, VALID_KEY_1)
+      assert.equal(preserved.queue[0].sent, true)
+    } finally {
+      env.restore()
+    }
+  }
+
+  // Healthy retry reuses the exact preserved idempotency key and drains the queue cleanly.
+  const retryInitial = JSON.stringify(sampleDevice({
+    queue: [
+      { key: VALID_KEY_1, title: 'Retry create draft', sent: true },
+      { key: VALID_KEY_2, title: 'Retry edit draft', base: sampleRow({ id: 10 }), done: true, sent: true },
+    ],
+  }))
+  const seenKeys: string[] = []
+  const env = installBrowserStorage(retryInitial, {
+    onFetch: async (_url, init) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as { key: string; id?: number }
+        seenKeys.push(body.key)
+        return body.id === undefined
+          ? jsonResponse({ id: 202, undoToken: 'sync-retry-create' }, 201)
+          : jsonResponse({ ok: true, undoToken: 'sync-retry-edit' })
+      }
+      return jsonResponse(listPayload)
+    },
+  })
+  try {
+    await synchronize()
+    assert.deepEqual(seenKeys, [VALID_KEY_1, VALID_KEY_2])
+    assert.equal(parseDevice(env.getRaw()!).queue.length, 0)
+  } finally {
+    env.restore()
   }
 })
