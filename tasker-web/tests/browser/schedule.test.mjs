@@ -227,12 +227,14 @@ test('Quick Add overnight task blocks next-day midnight suggestions until its sp
   )
   const firstFree = page.getByRole('button', { name: 'Schedule Renew staging certificate at 01:00' })
   await firstFree.waitFor()
+  if (process.env.TASKER_SHOTS) await page.screenshot({ path: process.env.TASKER_SHOTS + '/overnight-plan.png' })
   await firstFree.click()
 
   const updated = await until(() => api(page, 'tasks/' + candidate.id), row => row.start_time === '01:00')
   assert.deepEqual([updated.date, updated.end_time, updated.due_date], ['2036-11-11', '01:25', '2036-11-10'])
 
-  // Undo restores original schedule cleanly
+  // Wait for client response & undo receipt registration, then undo cleanly
+  await page.getByText(/Scheduled Renew staging certificate/).waitFor()
   await page.keyboard.press('Control+z')
   await until(() => api(page, 'tasks/' + candidate.id), row => row.start_time === null && row.date === '2036-11-10')
 })
@@ -261,4 +263,5 @@ test('stale midnight suggestion is rejected and refreshed when an overnight task
   assert.equal((await api(page, 'tasks/' + candidate.id)).start_time, null)
   assert.equal(await staleSlot.isVisible(), false)
   await page.getByRole('button', { name: 'Schedule Midnight deploy check at 01:00' }).waitFor()
+  if (process.env.TASKER_SHOTS) await page.screenshot({ path: process.env.TASKER_SHOTS + '/overnight-stale-conflict.png' })
 })
