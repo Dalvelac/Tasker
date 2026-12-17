@@ -1,7 +1,7 @@
 # Tasker — Development Roadmap & Progress Tracker
 
-Last updated: 2026-12-16
-Release target: `v0.3.0` pre-release stabilization (resolving all confirmed QA audit findings on `v0.3.0-beta.1` / `213f328`; version remains `0.3.0-beta.1` pending final follow-up audit and Docker-host verification)
+Last updated: 2026-12-17
+Release: `v0.3.0` (stable release following `v0.3.0-beta.1` and three rounds of independent QA & reliability stabilization)
 
 ## 1. Codebase Assessment & Stabilization Summary
 
@@ -31,8 +31,8 @@ Tasker (`tasker-web/` + `scripts/`, React 19, TypeScript 6, Vite 8, Cloudflare P
 | **H** | Configuration-as-Code & Themes | P1 | None | **Completed** | `src/features/config/{types,store}.ts`, `src/views/SettingsView.tsx`, `src/styles/tokens.css` |
 | **I** | Markdown Vault Improvements (Collisions, Wikilinks & Backlinks) | P1 | None | **Completed** | `src/features/import/obsidian.ts`, `src/features/notebooks/{actionCore,wikilinks}.ts`, `src/features/notebooks/components/NoteRecord.tsx`, `src/components/ObsidianDropzone.tsx` |
 | **J** | Reliability & Data Ownership (Export/Import, Snapshots, Migrations, Trash, Undo) | P0/P1 | Backend Data API | **Completed** | `functions/api/data/{export,import}.ts`, `functions/api/tasks/{trash,[id]/restore}.ts`, `scripts/db-{backup,restore,migrate}.mjs`, `schema.sql` |
-| **S** | v0.2.4 & v0.2.5 Audit Stabilization, Reliability & Modularization | P0–P2 | A–J | **Completed** | `migrations/0008_import_identities.sql`, `functions/api/{data/import,tasks/index,tasks/bulk}.ts`, `scripts/db-{backup,restore,migrate}.mjs`, `src/app/{App,useTaskerConfig,useUndoStack,useWorkspacePanes,useTaskMutations,useBulkSelection,useKeyboardController}.ts*`, `tests/db-reliability.test.ts`, `tests/browser/stabilization.test.mjs` |
-| **K** | Future Ecosystem (CLI, Triage, Focus Sessions, Schedule Gaps) | P2 | S | **Planned / Evaluated** | See ADR-005 & Next Steps below |
+| **S** | v0.2.4, v0.2.5 & v0.3.0 Audit Stabilization, Reliability & Modularization | P0–P2 | A–J | **Completed** | `migrations/0008_import_identities.sql`, `shared/{schedule,offlineValidation}.ts`, `functions/api/{data/import,tasks/index,tasks/bulk,offline}.ts`, `scripts/{db-backup,db-restore,db-migrate,docker-smoke}.mjs`, `src/app/*`, `src/features/{config/accent,calendar/schedule,offline/device}.ts`, `tests/*` |
+| **K** | v0.3.0 Ecosystem (Inbox Triage, Named Layouts, Tags & Smart Views, Task-Linked Focus, Google Calendar, Scheduling Guard, Markdown Review, Standalone CLI, Private Offline Tasks) | P1–P2 | S | **Completed** | `bin/tasker.mjs`, `functions/api/{tags,markdown,offline}.ts`, `src/components/{TriageDialog,LayoutsDialog,TagEditor,TimeSuggestions,MarkdownReview,OfflineTasks}.tsx`, `src/features/{calendar,focus,offline}/*`, `docs/{CLI,GOOGLE-CALENDAR,OFFLINE}.md` |
 
 ## 3. Architectural Decision Records (ADRs)
 
@@ -53,21 +53,18 @@ Tasker (`tasker-web/` + `scripts/`, React 19, TypeScript 6, Vite 8, Cloudflare P
 - **ADR-007 — Exclusive In-Place Restore & Deterministic Merge Provenance (`import_identities`)**:
   Local SQLite restoration refuses live connections via `.tasker-db.lock` + SQLite `EXCLUSIVE` locking, never deletes active `-wal`/`-shm` sidecars, and applies validated snapshots transactionally in-place after taking a pre-restore safety backup under the same lock. JSON merge mode stores deterministic SHA-256 source-record fingerprints (`source_id` + canonical persisted fields + topologically resolved relationships) in `import_identities` (`0008_import_identities.sql`) so repeated imports of remapped keyless archives create zero duplicates without modifying exported task rows.
 
-## 4. Verification Results (v0.2.5)
+## 4. Verification Results (v0.3.0)
 
-- `npm --prefix tasker-web ci --prefer-offline`: **PASS**
 - `npm run lint` (`eslint .`): **PASS** (0 errors, 0 warnings)
 - `npm run build` (`tsc -b && vite build`): **PASS** (0 errors)
-- `npm test`: **74 / 74 PASS** (53 baseline + 13 v0.2.4 stabilization + 8 new v0.2.5 live-restore, process-lock, schema-validation, create_only/Unicode 409, merge-identity, idempotent re-merge, and completed-history unit/API tests)
-- `npm run test:browser`: **33 / 33 PASS** across 3+ consecutive full runs (21 baseline + 8 v0.2.4 stabilization + 4 new v0.2.5 stale-tab import, split-pane selection isolation, bulk delete/duplicate/complete-failure 409 refresh, and completed history pagination browser tests)
-- Independent audit regression suites: **12 / 12 PASS** (`v0.2.3` audit) and **8 / 8 PASS** (`v0.2.4` re-audit)
-- `npm --prefix tasker-web audit` / `npm --prefix tasker-web audit --omit=dev`: **0 vulnerabilities**
-- Isolated clean environment verification (`scripts/setup.mjs --skip-install --demo --persist-to <tmp>` + repeat `db-migrate` + `db-backup` + JSON/SQLite `db-restore`): **PASS**
+- `npm test`: **123 / 123 PASS** (unit, API, migration, backup/restore, overnight scheduling, CLI HTTPS proxy, WCAG contrast, Docker smoke helper, and offline validation/stale-snapshot/confirmation tests)
+- `npm run test:browser`: **73 / 73 PASS** (Playwright Chromium against production build + isolated Wrangler Pages Dev covering keyboard workflows, triage, named layouts, tags, focus, Google Calendar sync/expiry, overnight Plan My Day & Calendar carryover, Markdown review, vault import, accessibility contrast, mobile viewports, and offline queue/corruption/two-tab/confirmation/background-refresh resilience)
+- Independent audit probes (`race.mjs`, `malformed.mjs`, `calendar-check.mjs`, plus Podman container smoke checks on `Dockerfile` & `scripts/docker-smoke.mjs`): **PASS**
 - `git diff --check`: **PASS** (0 whitespace/conflict issues)
 
-## 5. Known Limitations & Recommended Next Steps
+## 5. Known Limitations & Notes
 
-1. **Keyboard Triage Mode for Inbox & Overdue**: Single-item processing flow (schedule, file, defer, complete, skip) reusing the Action Registry, NL date parser, and transactional undo.
-2. **Task-Linked Focus Sessions**: Extend `PomodoroView` with task association, optional breaks, and a local session log comparing focused minutes against task estimates.
-3. **Available-Time Awareness in Plan My Day**: Subtract overlapping timed blocks once and surface remaining free capacity alongside task duration estimates.
-4. **Standalone `tasker` CLI (Workstream K)** and **Pointer Drag-to-Resize Split Divider**: Incremental ergonomics built on the stabilized API and workspace hooks.
+1. **Private-Device Offline Mode**: Opt-in per trusted device via `TASKER_OFFLINE_ID` on single-user deployments. Cooperating tabs serialize via Web Locks and stale-snapshot checks close all async network windows, though browser `localStorage` does not offer cross-process atomic CAS.
+2. **Google Calendar Integration**: Read-only, tab-local access tokens, explicit per-month refresh.
+3. **Standalone CLI & Focus**: Focus session history stays browser-local; CLI focus outputs independent timer results. Bash completion syntax is verified in automated tests; Zsh/Fish runtimes depend on host shell environments.
+4. **Docker Compose Verification**: Image build, CA certificates, migrations, demo seeding, restart/recreation persistence, and empty-volume startup were verified under rootless Podman; live Docker Compose orchestration runs via GitHub Actions `docker-smoke`.

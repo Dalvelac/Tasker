@@ -199,12 +199,12 @@ function createStorageSession(initialRaw: string | null): StorageSession {
   return { verify, commit }
 }
 
-function locked<T = void>(action: (device: Device | null, session: StorageSession) => Promise<T> | T) {
-  return navigator.locks.request(OFFLINE_STORAGE_KEY, () => {
+async function locked<T = void>(action: (device: Device | null, session: StorageSession) => Promise<T> | T): Promise<T> {
+  return await navigator.locks.request(OFFLINE_STORAGE_KEY, async () => {
     const raw = localStorage.getItem(OFFLINE_STORAGE_KEY)
     const device = raw === null ? null : parseDevice(raw)
     const session = createStorageSession(raw)
-    return action(device, session)
+    return await action(device, session)
   })
 }
 
