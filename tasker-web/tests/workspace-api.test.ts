@@ -914,6 +914,16 @@ test('planner range query with includeSpillover=true includes overnight and mult
     'Prior multi-day spillover',
     'Prior overnight spillover',
   ])
+
+  // Inverted range (from > to) still returns empty results cleanly even with includeSpillover=true
+  const invertedRes = await tasksIndex.onRequestGet({
+    env,
+    request: new Request(
+      'http://localhost/api/tasks?kind=planner&summary=true&includeDone=true&from=2037-02-08&to=2036-12-29&includeSpillover=true',
+    ),
+  })
+  assert.equal(invertedRes.status, 200)
+  assert.deepEqual(((await invertedRes.json()) as { data: unknown[] }).data, [])
 })
 
 test('merge identity treats distinct create_keys and mapped relationships as distinct records', async (t) => {

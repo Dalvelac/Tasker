@@ -97,16 +97,18 @@ export async function onRequestGet(context: AppContext) {
 
   let hasDateBounds = false;
   const includeSpillover = params.get('includeSpillover') === 'true';
+  const parsedToDate = optionalDate(params.get('to'));
+  if (parsedToDate === undefined) return error('Invalid date');
   for (const [key, op] of [
     ['date', '='],
     ['from', '>='],
     ['to', '<='],
   ]) {
-    const date = optionalDate(params.get(key));
+    const date = key === 'to' ? parsedToDate : optionalDate(params.get(key));
     if (date === undefined) return error('Invalid date');
     if (date) {
       hasDateBounds = true;
-      if (key === 'from' && includeSpillover) {
+      if (key === 'from' && includeSpillover && (!parsedToDate || parsedToDate >= date)) {
         const prevFrom = addCalendarDays(date, -1);
         const startMinSql =
           'CAST(substr(tasks.start_time,1,2) AS INTEGER)*60+CAST(substr(tasks.start_time,4,2) AS INTEGER)';
@@ -119,8 +121,8 @@ export async function onRequestGet(context: AppContext) {
         END`;
         filters.push(
           `(tasks.date>=? OR (tasks.date<? AND tasks.start_time IS NOT NULL AND tasks.is_all_day=0 AND (` +
-            `(tasks.date>=? AND (${startMinSql} + ${effDurSql}) > ${MINUTES_PER_DAY})` +
-            ` OR (tasks.duration_minutes > ${MINUTES_PER_DAY} AND (CAST(julianday(tasks.date) - julianday(?) AS INTEGER)*${MINUTES_PER_DAY} + ${startMinSql} + tasks.duration_minutes) > 0)` +
+            `(tasks.date>=? AND (${startMinSql} + (${effDurSql})) > ${MINUTES_PER_DAY})` +
+            ` OR ((${effDurSql}) > ${MINUTES_PER_DAY} AND (CAST(ROUND(julianday(tasks.date) - julianday(?)) AS INTEGER)*${MINUTES_PER_DAY} + ${startMinSql} + (${effDurSql})) > 0)` +
           `)))`,
         );
         values.push(date, date, prevFrom, date);
