@@ -251,6 +251,7 @@ test('shared offline identity and timestamp validators accept canonical formats 
     '2026-10-01T09:00:00.123456Z',
     '2026-10-01T09:00:00+02:00',
     '2026-10-01T09:00:00-05:30',
+    '2026-10-01T09:00:00-12:00',
     '2026-10-01T09:00:00+14:00',
   ]
   for (const stamp of validTimestamps) {
@@ -275,6 +276,8 @@ test('shared offline identity and timestamp validators accept canonical formats 
     '2026-10-01 12:60:00', // invalid minute
     '2026-10-01 12:00:60', // invalid second
     '2026-10-01T12:00:00+14:01', // invalid offset > +14:00
+    '2026-10-01T12:00:00-12:01', // invalid offset < -12:00
+    '2026-10-01T12:00:00-13:00', // invalid negative offset hour
     '2026-10-01T12:00:00+25:00', // invalid offset hour
     '2026-10-01T12:00:00-05:60', // invalid offset minute
     ' 2026-10-01 09:00:00', // leading space
@@ -686,16 +689,25 @@ test('in-flight sync preserves externally replaced snapshots, removals, backups,
     }
   }
 
-  // Malformed server response must NOT throw OfflineStorageError or overwrite valid local queue
-  {
+  // Malformed or empty 204/200 server GET snapshot responses must NOT throw TypeError or OfflineStorageError
+  for (const makeBadList of [
+    () => jsonResponse({ workspace: ws, rows: [null] }),
+    () => new Response(null, { status: 204 }),
+    () => new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    () => jsonResponse(null),
+    () => jsonResponse({}),
+  ]) {
     const initial = JSON.stringify(sampleDevice({ queue: [{ key: VALID_KEY_1, title: 'Valid local draft' }] }))
     const env = installBrowserStorage(initial, {
-      onFetch: async () => jsonResponse({ workspace: ws, rows: [null] }),
+      onFetch: async () => makeBadList(),
     })
     try {
       await assert.rejects(
         () => synchronize(),
-        err => !(err instanceof OfflineStorageError) && /invalid offline snapshot/i.test(String(err)),
+        err =>
+          !(err instanceof OfflineStorageError) &&
+          !(err instanceof TypeError) &&
+          /invalid offline snapshot/i.test(String(err)),
       )
       assert.equal(env.getRaw(), initial)
     } finally {

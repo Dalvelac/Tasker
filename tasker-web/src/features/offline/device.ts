@@ -233,12 +233,18 @@ export function clearCorruptedDevice(expectedRaw?: string | null): Promise<boole
 }
 
 async function load() {
-  const data = await apiRequest<{ workspace: string | null; rows: unknown }>('/api/offline?list=1', {
+  const data = await apiRequest<unknown>('/api/offline?list=1', {
     cache: 'no-store',
     signal: AbortSignal.timeout(15000),
   })
-  if (!isValidOfflineWorkspace(data.workspace) || !Array.isArray(data.rows)) {
+  if (!isPlainObject(data)) {
+    throw new Error('Server returned an invalid offline snapshot. Your local queue was kept unchanged.')
+  }
+  if (data.workspace === null) {
     throw new Error('Offline access unavailable. Verify your private workspace.')
+  }
+  if (!isValidOfflineWorkspace(data.workspace) || !Array.isArray(data.rows)) {
+    throw new Error('Server returned an invalid offline snapshot. Your local queue was kept unchanged.')
   }
   let rows: Row[]
   try {

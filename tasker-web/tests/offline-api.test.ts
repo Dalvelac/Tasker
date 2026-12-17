@@ -64,27 +64,33 @@ test('offline API rejects malformed UUIDs, timestamps, revisions, and workspaces
   const initialTaskCount = (db.prepare('SELECT COUNT(*) AS c FROM tasks').get() as { c: number }).c
   const initialChangeCount = (db.prepare('SELECT COUNT(*) AS c FROM task_changes').get() as { c: number }).c
 
-  const malformedPayloads: unknown[] = [
-    null,
-    [],
-    { workspace: 'not-a-sha256', key: crypto.randomUUID(), title: 'Bad workspace' },
-    { workspace: ws, key: '-'.repeat(36), title: '36 hyphens key' },
-    { workspace: ws, key: '00000000-0000-0000-0000-000000000000', title: 'Nil UUID' },
-    { workspace: ws, key: '11111111111141118111111111111111', title: 'Missing hyphens' },
-    { workspace: ws, key: '11111111-1111-4111-8111-11111111111g', title: 'Non-hex char' },
-    { workspace: ws, key: crypto.randomUUID(), title: 'Unexpected revision on create', revision: 0 },
-    { workspace: ws, key: crypto.randomUUID(), title: 'Unexpected created on create', created: '2026-10-01 09:00:00' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: -1, created: seeded.created_at, title: 'Negative revision' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: 'broken-date', title: 'Arbitrary stamp' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-02-29 09:00:00', title: 'Impossible leap day' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-10-01 25:00:00', title: 'Invalid hour' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-10-01T09:00:00+25:00', title: 'Invalid tz offset' },
-    { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '', title: 'Empty stamp' },
+  const editError = /valid task reference, revision, and creation timestamp/i
+  const malformedCases: Array<{ payload: unknown; expectedError: RegExp }> = [
+    { payload: null, expectedError: /Invalid offline workspace/i },
+    { payload: [], expectedError: /Invalid offline workspace/i },
+    { payload: { workspace: 'not-a-sha256', key: crypto.randomUUID(), title: 'Bad workspace' }, expectedError: /Invalid offline workspace/i },
+    { payload: { workspace: ws, key: '-'.repeat(36), title: '36 hyphens key' }, expectedError: /Invalid offline change key/i },
+    { payload: { workspace: ws, key: '00000000-0000-0000-0000-000000000000', title: 'Nil UUID' }, expectedError: /Invalid offline change key/i },
+    { payload: { workspace: ws, key: '11111111111141118111111111111111', title: 'Missing hyphens' }, expectedError: /Invalid offline change key/i },
+    { payload: { workspace: ws, key: '11111111-1111-4111-8111-11111111111g', title: 'Non-hex char' }, expectedError: /Invalid offline change key/i },
+    { payload: { workspace: ws, key: crypto.randomUUID(), title: 'Unexpected revision on create', revision: 0 }, expectedError: /Invalid offline task creation/i },
+    { payload: { workspace: ws, key: crypto.randomUUID(), title: 'Unexpected created on create', created: '2026-10-01 09:00:00' }, expectedError: /Invalid offline task creation/i },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: 0, revision: seeded.revision, created: seeded.created_at, title: 'Zero id' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: '1', revision: seeded.revision, created: seeded.created_at, title: 'String id' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: -1, created: seeded.created_at, title: 'Negative revision' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: 'broken-date', title: 'Arbitrary stamp' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-02-29 09:00:00', title: 'Impossible leap day' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-10-01 25:00:00', title: 'Invalid hour' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-10-01T09:00:00+25:00', title: 'Invalid tz offset' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '2026-10-01T09:00:00-13:00', title: 'Invalid negative tz offset' }, expectedError: editError },
+    { payload: { workspace: ws, key: crypto.randomUUID(), id: seeded.id, revision: seeded.revision, created: '', title: 'Empty stamp' }, expectedError: editError },
   ]
 
-  for (const payload of malformedPayloads) {
+  for (const { payload, expectedError } of malformedCases) {
     const res = await send(payload)
     assert.equal(res.status, 400, `Expected HTTP 400 for payload: ${JSON.stringify(payload)}`)
+    const body = (await res.json()) as { error?: string }
+    assert.match(String(body.error), expectedError, `Unexpected error message for payload: ${JSON.stringify(payload)}`)
   }
 
   // Database state, task row, revision, and task_changes journal must remain completely untouched.

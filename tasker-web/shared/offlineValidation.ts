@@ -75,11 +75,13 @@ export function isValidOfflineTimestamp(value: unknown): value is string {
   if (minute < 0 || minute > 59) return false
   if (second < 0 || second > 59) return false
   if (match[10] !== undefined) {
+    const sign = match[10]
     const offsetHour = Number(match[11])
     const offsetMinute = Number(match[12])
-    if (offsetHour < 0 || offsetHour > 14) return false
+    const maxOffsetHour = sign === '-' ? 12 : 14
+    if (offsetHour < 0 || offsetHour > maxOffsetHour) return false
     if (offsetMinute < 0 || offsetMinute > 59) return false
-    if (offsetHour === 14 && offsetMinute > 0) return false
+    if (offsetHour === maxOffsetHour && offsetMinute > 0) return false
   }
   return true
 }
